@@ -38,7 +38,7 @@ jobs:
         run: npm ci
       - name: Install locked mutation tooling
         run: npm ci --prefix tooling/advanced --ignore-scripts
-      - name: Typecheck, source lint and architecture rules
+      - name: Typecheck, source lint, architecture and hygiene rules
         run: npm run check:static
       - name: Unit and UI tests with core coverage
         run: npm run test:coverage

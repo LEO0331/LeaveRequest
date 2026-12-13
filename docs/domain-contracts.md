@@ -17,4 +17,4 @@ These are the existing simulated-role rules, not authentication or authoritative
 
 Run `npm run check:static`. Strict TypeScript, syntax-aware custom lint and architecture regression checks use the existing locked TypeScript compiler API, with no new dependency. The rules constrain direct imports into the domain, prevent presentation imports of storage or mutation APIs, prevent pure libraries from depending on domain commands, prohibit common ambient I/O/time/randomness in domain code, and enforce whitespace/final newline in the new domain module. This is not a sandbox or whole-program analysis. Full ESLint/Prettier adoption is deferred rather than fabricating lockfile entries; formatting enforcement is a limited source-style check.
 
-The existing coverage gate now includes the command module without lowering the thresholds. No change to PR A deployment gating.
+The coverage gate includes the command and storage modules without lowering thresholds. PR D adds targeted mutation and generated tests. PR E adds [repository hygiene](repository-hygiene.md) to `check:static`. No change to verified-artifact deployment gating.

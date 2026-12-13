@@ -15,9 +15,10 @@
     "test:e2e:build": "npm run build && npm run test:e2e",
     "lint": "node scripts/check-source.mjs",
     "test:architecture": "node --test scripts/check-source.test.mjs",
-    "check:static": "npm run typecheck && npm run lint && npm run test:architecture",
+    "check:static": "npm run typecheck && npm run lint && npm run test:architecture && npm run check:hygiene",
     "test:properties": "vitest run src/domain/properties.test.ts src/domain/lifecycle-model.test.ts",
-    "test:mutation": "node tooling/advanced/node_modules/@stryker-mutator/core/bin/stryker.js run tooling/advanced/stryker.config.json"
+    "test:mutation": "node tooling/advanced/node_modules/@stryker-mutator/core/bin/stryker.js run tooling/advanced/stryker.config.json",
+    "check:hygiene": "node --test scripts/check-hygiene.test.mjs && node scripts/check-hygiene.mjs"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -39,7 +40,6 @@
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^5.0.0",
     "@vitest/coverage-v8": "^4.1.11",
-    "axe-core": "^4.11.2",
     "jsdom": "^29.0.1",
     "typescript": "^5.8.3",
     "vite": "^6.4.5",

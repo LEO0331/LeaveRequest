@@ -28,7 +28,7 @@ Interactive Leave Management System built with React, TypeScript, and MUI to man
   - Vacation: 15 days
   - Bereavement: 5 days
 - Balance-aware validation blocks requests that exceed remaining quota.
-- Business-day duration calculation excludes weekends and configured company holidays.
+- Business-day duration uses the explicit UTC company calendar, excludes weekends and configured holidays, and retains the eligible-hours-divided-by-24 policy.
 - CSV import/export for bulk operations:
   - Export filtered rows to CSV
   - Import CSV (validated inserts and same-status active updates) from Manager role
@@ -66,6 +66,10 @@ Validation runs on submit/save and blocks if:
 - Vitest (unit tests)
 - jsPDF + jspdf-autotable (PDF reports)
 
+## Engineering contracts
+
+Read [AGENTS.md](AGENTS.md) before modifying this repository. See [domain contracts](docs/domain-contracts.md), [runtime contracts](docs/runtime-contracts.md), [advanced verification](docs/advanced-testing.md), and [repository hygiene](docs/repository-hygiene.md). This is a client-only synthetic HR demo, not an authenticated multi-user HR system.
+
 ## Getting Started
 
 ### Prerequisites
@@ -94,7 +98,11 @@ npm run build
 ### Test
 
 ```bash
-npm test
+npm run check:static
+npm run test:coverage
+npm run test:properties
+npm ci --prefix tooling/advanced --ignore-scripts
+npm run test:mutation
 ```
 
 ### End-to-End Test (Playwright)
@@ -108,10 +116,10 @@ npm run test:e2e:build
 
 Tests are included for:
 
-- Date utilities in [src/lib/date.test.ts](/Users/Leo/Documents/LeaveRequest/src/lib/date.test.ts)
+- Date utilities in [src/lib/date.test.ts](src/lib/date.test.ts)
   - floor-to-2-decimal behavior
   - business-day duration behavior (weekends/holidays excluded)
-- Validation logic in [src/lib/validation.test.ts](/Users/Leo/Documents/LeaveRequest/src/lib/validation.test.ts)
+- Validation logic in [src/lib/validation.test.ts](src/lib/validation.test.ts)
   - overlap detection behavior
   - cancelled overlap exclusion
   - required field/date rules
@@ -128,7 +136,9 @@ Playwright E2E coverage now includes:
 
 Spec file:
 
-- [tests/e2e/user-flow.spec.ts](/Users/Leo/Documents/LeaveRequest/tests/e2e/user-flow.spec.ts)
+- [tests/e2e/user-flow.spec.ts](tests/e2e/user-flow.spec.ts)
+
+Additional browser tests cover persistence across reload, corrupt storage, write failures, conflicting snapshots, stale file reads, and partial imports: [runtime-safety.spec.ts](tests/e2e/runtime-safety.spec.ts).
 
 ## CSV Format
 
@@ -154,10 +164,10 @@ Notes:
 
 Workflow file:
 
-- [.github/workflows/deploy.yml](/Users/Leo/Documents/LeaveRequest/.github/workflows/deploy.yml)
-- [.github/workflows/lighthouse.yml](/Users/Leo/Documents/LeaveRequest/.github/workflows/lighthouse.yml)
+- [.github/workflows/deploy.yml](.github/workflows/deploy.yml)
+- [.github/workflows/lighthouse.yml](.github/workflows/lighthouse.yml)
 
-The [quality and deployment workflow](.github/workflows/deploy.yml) runs on every pull request, main push and manual dispatch. It installs locked dependencies, checks coverage, builds once for release, tests the production artifact in Chromium, and runs the Lighthouse assertion job. The stable `leave-request-quality` aggregate check succeeds only when both verification jobs pass. Only main can deploy, and deployment consumes the exact artifact verified by Playwright.
+The [quality and deployment workflow](.github/workflows/deploy.yml) runs on every pull request, main push and manual dispatch. It installs locked dependencies, enforces static and repository hygiene checks, runs generated/model/golden tests and coverage, enforces targeted mutation testing, builds once for release, tests the production artifact in Chromium, and runs the Lighthouse assertion job. The stable `leave-request-quality` aggregate check succeeds only when both verification jobs pass. Only main can deploy, and deployment consumes the exact artifact verified by Playwright.
 
 Lighthouse reports remain available in Actions artifacts and the run summary. Accessibility, SEO and best-practice scores must be at least 0.90; performance below 0.85 is warning-only. The separate Lighthouse workflow can also be dispatched manually. Report generation does not turn an assertion failure into success.
 
@@ -166,15 +176,15 @@ See [CI verification and release gates](docs/quality-gates.md) for commands, cov
 ## Maintainability Notes
 
 - Main dashboard UI is split into focused components:
-  - [Toolbar.tsx](/Users/Leo/Documents/LeaveRequest/src/components/Toolbar.tsx)
-  - [Filters.tsx](/Users/Leo/Documents/LeaveRequest/src/components/Filters.tsx)
-  - [RequestTable.tsx](/Users/Leo/Documents/LeaveRequest/src/components/RequestTable.tsx)
-  - [DetailsDrawer.tsx](/Users/Leo/Documents/LeaveRequest/src/components/DetailsDrawer.tsx)
+  - [Toolbar.tsx](src/components/Toolbar.tsx)
+  - [Filters.tsx](src/components/Filters.tsx)
+  - [RequestTable.tsx](src/components/RequestTable.tsx)
+  - [DetailsDrawer.tsx](src/components/DetailsDrawer.tsx)
 
 ## Notes
 
 - Local storage key: `leave-requests-v1`. Empty arrays stay empty; corrupt data is preserved and writes are blocked. See [runtime contracts](docs/runtime-contracts.md).
-- Company holidays are configured in [src/lib/constants.ts](/Users/Leo/Documents/LeaveRequest/src/lib/constants.ts).
-- SEO metadata and social tags are set in [index.html](/Users/Leo/Documents/LeaveRequest/index.html).
-- Search crawler rules are set in [public/robots.txt](/Users/Leo/Documents/LeaveRequest/public/robots.txt).
-- Privacy/security policy page: [public/privacy-security.html](/Users/Leo/Documents/LeaveRequest/public/privacy-security.html).
+- Company holidays are configured in [src/lib/constants.ts](src/lib/constants.ts).
+- SEO metadata and social tags are set in [index.html](index.html).
+- Search crawler rules are set in [public/robots.txt](public/robots.txt).
+- Privacy/security policy page: [public/privacy-security.html](public/privacy-security.html).

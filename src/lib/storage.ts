@@ -2,7 +2,7 @@ import { LEAVE_TYPES, STORAGE_KEY, USERS } from './constants';
 import { calculateDurationDays, DAY_MS, parseDate } from './date';
 import type { LeaveAuditEntry, LeaveRequest } from '../types';
 
-export type StoreSnapshot =
+type StoreSnapshot =
   | { kind: 'ready'; requests: LeaveRequest[]; raw: string }
   | { kind: 'blocked'; requests: LeaveRequest[]; raw: string | null; message: string };
 
