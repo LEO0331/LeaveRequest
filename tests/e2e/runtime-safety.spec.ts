@@ -23,8 +23,13 @@ async function dashboard(page: Page, raw = '[]') {
 }
 
 async function role(page: Page, name: 'Manager' | 'Employee') {
-  await page.getByLabel('Role').click();
-  await page.getByRole('option', { name }).click();
+  // MUI's exiting listbox shares the Role label with the actual select.
+  const select = page.getByRole('combobox', { name: 'Role', exact: true });
+  await select.click();
+  await page.getByRole('listbox', { name: 'Role', exact: true }).getByRole('option', { name, exact: true }).click();
+  await expect(select).toHaveAttribute('aria-expanded', 'false');
+  await expect(select).toHaveText(name);
+  await expect(page.getByRole('listbox', { name: 'Role', exact: true })).toBeHidden();
 }
 
 async function upload(page: Page, content: string) {
@@ -101,6 +106,7 @@ test('role change invalidates an outstanding asynchronous read', async ({ page }
   await upload(page, csv('stale'));
   await expect.poll(() => page.evaluate(() => (window as unknown as ReadWindow).pendingReads.length)).toBe(1);
   await role(page, 'Employee');
+  await expect(page.getByRole('button', { name: 'Import CSV', exact: true })).toBeDisabled();
   await page.evaluate(content => (window as unknown as ReadWindow).pendingReads[0].resolve(content), csv('stale'));
   await expect(page.getByText(/Import cancelled because the data or role changed/)).toBeVisible();
   expect(await stored(page)).toBe('[]');

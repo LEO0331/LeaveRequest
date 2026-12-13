@@ -38,6 +38,9 @@ async function createRequest(
 
   await dialog.getByRole('button', { name: /Submit Request/i }).click();
   await expect(page.getByText(/Leave request submitted\./i)).toBeVisible();
+  // Wait for the form's exit transition and accessibility tree restoration.
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Close request details', exact: true })).toBeVisible();
 }
 
 async function filterByReason(page: import('@playwright/test').Page, reason: string): Promise<void> {
@@ -46,17 +49,11 @@ async function filterByReason(page: import('@playwright/test').Page, reason: str
 }
 
 async function closeDrawer(page: import('@playwright/test').Page): Promise<void> {
-  const closeButton = page.getByRole('button', { name: /Close request details/i });
-  if (await closeButton.count()) {
-    await closeButton.click();
-  } else {
-    const backdrop = page.locator('.MuiDrawer-root .MuiBackdrop-root').first();
-    if (await backdrop.count()) {
-      await backdrop.click({ force: true });
-    } else {
-      await page.keyboard.press('Escape');
-    }
-  }
+  // The persistent drawer has an explicit close button, not a modal backdrop.
+  // Never branch on an immediate count while the form/dialog is transitioning.
+  const closeButton = page.getByRole('button', { name: 'Close request details', exact: true });
+  await expect(closeButton).toBeVisible();
+  await closeButton.click();
   await expect(page.getByText(/Request Chronicle/i)).toHaveCount(0);
 }
 
@@ -120,8 +117,12 @@ test.describe('Leave management user flows', () => {
     await filterByReason(page, reason);
     await closeDrawer(page);
 
-    await page.getByLabel('Role').click();
-    await page.getByRole('option', { name: 'Manager' }).click();
+    const roleSelect = page.getByRole('combobox', { name: 'Role', exact: true });
+    await roleSelect.click();
+    await page.getByRole('listbox', { name: 'Role', exact: true }).getByRole('option', { name: 'Manager', exact: true }).click();
+    await expect(roleSelect).toHaveAttribute('aria-expanded', 'false');
+    await expect(roleSelect).toHaveText('Manager');
+    await expect(page.getByRole('listbox', { name: 'Role', exact: true })).toBeHidden();
 
     await page.locator('tbody tr', { hasText: reason }).first().click();
     await expect(page.getByText(new RegExp(`Reason: ${reason}`))).toBeVisible();
@@ -130,12 +131,23 @@ test.describe('Leave management user flows', () => {
     await page.getByRole('button', { name: /Confirm Approve/i }).click();
 
     await expect(page.getByText(/Leave request approved\./i)).toBeVisible();
-    await expect(page.locator('tbody tr', { hasText: reason }).first()).toContainText('Approved');
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(page.locator('tbody tr', { hasText: reason })).toContainText('Approved');
+    const approved = await page.evaluate(({ key, reason }) => {
+      const rows = JSON.parse(localStorage.getItem(key) ?? '[]') as { id: string; reason: string; status: string }[];
+      return rows.find(row => row.reason === reason);
+    }, { key: STORAGE_KEY, reason });
+    expect(approved).toMatchObject({ status: 'Approved' });
 
     await page.getByRole('button', { name: /Delete Request/i }).click();
     await page.getByRole('button', { name: /Confirm Delete/i }).click();
 
     await expect(page.getByText(/Leave request deleted\./i)).toBeVisible();
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(page.getByText(/Request Chronicle/i)).toHaveCount(0);
     await expect(page.locator('tbody tr', { hasText: reason })).toHaveCount(0);
+    const persisted = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]') as { id: string }[], STORAGE_KEY);
+    expect(persisted.map(row => row.id)).not.toContain(approved?.id);
+    expect(persisted.map(row => row.id)).toEqual(['seed-1']);
   });
 });
