@@ -29,7 +29,6 @@ import DetailsDrawer from './components/DetailsDrawer';
 import {
   ActionType,
   actionDialogCopy,
-  appendHistory,
   buildPdfSummary,
   downloadTextFile,
   draftFromRequest,
@@ -43,8 +42,10 @@ import { LEAVE_QUOTAS, LEAVE_TYPES, USERS } from './lib/constants';
 import { csvTemplate, importErrorsToCsv, parseCsv, requestsToCsv } from './lib/csv';
 import { calculateDurationDays } from './lib/date';
 import { exportRequestsToPdf } from './lib/pdf';
-import { loadLeaveRequests, saveLeaveRequests, toLeaveRequest } from './lib/storage';
-import { getUsedLeaveDays, validateDraft } from './lib/validation';
+import { loadLeaveRequests, saveLeaveRequests } from './lib/storage';
+import { canExecute, executeCommand } from './domain/commands';
+import type { CommandContext, DomainError } from './domain/commands';
+import { getUsedLeaveDays } from './lib/validation';
 import { ActorRole, LeaveRequest, LeaveRequestDraft, LeaveStatus, ValidationErrors } from './types';
 
 export default function App() {
@@ -217,51 +218,49 @@ export default function App() {
   }
 
   function persistAndNotify(next: LeaveRequest[], message: string): void {
-    setRequests(next);
     saveLeaveRequests(next);
+    setRequests(next);
     setSuccessMessage(message);
     setShowSuccess(true);
   }
 
-  async function handleSave(): Promise<void> {
-    const errors = validateDraft(formDraft, requests, isEditMode ? formDraft.id : undefined);
-    setFormErrors(errors);
+  function commandContext(): CommandContext {
+    return { role: actingRole, now: Date.now(), newId: () => crypto.randomUUID() };
+  }
 
-    if (Object.keys(errors).length > 0) {
+  function reportDomainError(error: DomainError): void {
+    if (error.code === 'validation') {
+      setFormErrors(error.fields);
       return;
     }
+    setErrorMessage(error.message);
+    setShowError(true);
+  }
 
+  function handleSave(): void {
+    setFormErrors({});
     setIsSubmitting(true);
-    await new Promise((resolve) => {
-      window.setTimeout(resolve, 400);
-    });
-
-    const nowIso = new Date().toISOString();
-    const normalized = toLeaveRequest(formDraft, nowIso, actingRole);
-
-    const next = isEditMode
-      ? requests.map((entry) => {
-          if (entry.id !== normalized.id) {
-            return entry;
-          }
-
-          const edited = {
-            ...entry,
-            ...normalized,
-            status: entry.status,
-            createdAt: entry.createdAt,
-            updatedAt: nowIso,
-            history: entry.history
-          };
-
-          return appendHistory(edited, 'Edited', actingRole);
-        })
-      : [normalized, ...requests];
-
-    persistAndNotify(next, isEditMode ? 'Leave request updated.' : 'Leave request submitted.');
-    setFormOpen(false);
-    setSelectedId(normalized.id);
-    setIsSubmitting(false);
+    try {
+      if (isEditMode && !formDraft.id) {
+        reportDomainError({ code: 'not-found', message: 'Request no longer exists.' });
+        return;
+      }
+      const result = executeCommand(requests, isEditMode && formDraft.id
+        ? { kind: 'edit', id: formDraft.id, draft: formDraft }
+        : { kind: 'create', draft: formDraft }, commandContext());
+      if (!result.ok) {
+        reportDomainError(result.error);
+        return;
+      }
+      persistAndNotify(result.requests, isEditMode ? 'Leave request updated.' : 'Leave request submitted.');
+      setFormOpen(false);
+      setSelectedId(result.selectedId);
+    } catch {
+      setErrorMessage('Unable to save the request. Please try again.');
+      setShowError(true);
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   function openActionDialog(type: ActionType, request: LeaveRequest): void {
@@ -269,61 +268,31 @@ export default function App() {
     setActionTarget(request);
   }
 
-  async function handleConfirmAction(): Promise<void> {
-    if (!actionTarget || !actionType) {
-      return;
-    }
-
+  function handleConfirmAction(): void {
+    if (!actionTarget || !actionType) return;
     setIsActionPending(true);
-    await new Promise((resolve) => {
-      window.setTimeout(resolve, 300);
-    });
-
-    if (actionType === 'delete') {
-      const next = requests.filter((entry) => entry.id !== actionTarget.id);
-      persistAndNotify(next, 'Leave request deleted.');
-      if (selectedId === actionTarget.id) {
-        setSelectedId(null);
+    try {
+      const result = executeCommand(requests, { kind: actionType, id: actionTarget.id }, commandContext());
+      if (!result.ok) {
+        reportDomainError(result.error);
+        return;
       }
-    } else {
-      const statusMap: Record<Exclude<ActionType, 'delete'>, LeaveStatus> = {
-        cancel: 'Cancelled',
-        approve: 'Approved',
-        reject: 'Rejected'
-      };
-
-      const actionMap: Record<Exclude<ActionType, 'delete'>, 'Cancelled' | 'Approved' | 'Rejected'> = {
-        cancel: 'Cancelled',
-        approve: 'Approved',
-        reject: 'Rejected'
-      };
-
-      const next = requests.map((entry) => {
-        if (entry.id !== actionTarget.id) {
-          return entry;
-        }
-
-        const updated: LeaveRequest = {
-          ...entry,
-          status: statusMap[actionType],
-          updatedAt: new Date().toISOString()
-        };
-
-        return appendHistory(updated, actionMap[actionType], actingRole);
-      });
-
-      const messageMap: Record<Exclude<ActionType, 'delete'>, string> = {
+      const messages: Record<ActionType, string> = {
+        delete: 'Leave request deleted.',
         cancel: 'Leave request cancelled.',
         approve: 'Leave request approved.',
         reject: 'Leave request rejected.'
       };
-
-      persistAndNotify(next, messageMap[actionType]);
+      persistAndNotify(result.requests, messages[actionType]);
+      if (actionType === 'delete' && selectedId === actionTarget.id) setSelectedId(null);
+    } catch {
+      setErrorMessage('Unable to update the request. Please try again.');
+      setShowError(true);
+    } finally {
+      setActionType(null);
+      setActionTarget(null);
+      setIsActionPending(false);
     }
-
-    setActionType(null);
-    setActionTarget(null);
-    setIsActionPending(false);
   }
 
   function sortLabel(field: SortField, label: string): string {
@@ -399,34 +368,14 @@ export default function App() {
         return;
       }
 
-      const map = new Map(requests.map((row) => [row.id, row]));
-      parsedRows.forEach((row) => {
-        const existing = map.get(row.id);
-        if (existing) {
-          map.set(
-            row.id,
-            appendHistory(
-              {
-                ...existing,
-                ...row,
-                history: existing.history,
-                updatedAt: new Date().toISOString()
-              },
-              'Imported',
-              'Manager',
-              'Row updated from CSV import'
-            )
-          );
-          return;
-        }
-
-        map.set(row.id, row);
-      });
-
-      const next = Array.from(map.values());
+      const result = executeCommand(requests, { kind: 'import', rows: parsedRows }, commandContext());
+      if (!result.ok) {
+        reportDomainError(result.error);
+        return;
+      }
       const suffix =
         importErrors.length > 0 ? ` ${importErrors.length} row error(s) reported in download.` : '';
-      persistAndNotify(next, `Imported ${parsedRows.length} record(s) from CSV.${suffix}`);
+      persistAndNotify(result.requests, `Imported ${parsedRows.length} record(s) from CSV.${suffix}`);
     } catch {
       setErrorMessage('CSV import failed. Please verify file format.');
       setShowError(true);
@@ -440,15 +389,10 @@ export default function App() {
     downloadTextFile(template, 'leave-import-template.csv', 'text/csv;charset=utf-8;');
   }
 
-  const canApproveReject = actingRole === 'Manager' && selectedRequest?.status === 'Submitted';
-  const canCancel =
-    actingRole === 'Employee' &&
-    selectedRequest &&
-    (selectedRequest.status === 'Submitted' || selectedRequest.status === 'Approved');
-  const canDelete = actingRole === 'Manager' && Boolean(selectedRequest);
-  const canEdit =
-    selectedRequest &&
-    (selectedRequest.status === 'Submitted' || selectedRequest.status === 'Approved');
+  const canApproveReject = selectedRequest !== null && canExecute(actingRole, 'approve', selectedRequest.status);
+  const canCancel = selectedRequest !== null && canExecute(actingRole, 'cancel', selectedRequest.status);
+  const canDelete = selectedRequest !== null && canExecute(actingRole, 'delete', selectedRequest.status);
+  const canEdit = selectedRequest !== null && canExecute(actingRole, 'edit', selectedRequest.status);
 
   const dialogCopy = useMemo(() => actionDialogCopy(actionType), [actionType]);
   const dashboardStats = useMemo(

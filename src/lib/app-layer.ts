@@ -14,7 +14,8 @@ export type SortField =
 
 export type SortDirection = 'asc' | 'desc';
 
-export type ActionType = 'cancel' | 'delete' | 'approve' | 'reject';
+import type { ActionType } from '../domain/commands';
+export type { ActionType } from '../domain/commands';
 
 export function sortRequests(items: LeaveRequest[], field: SortField, direction: SortDirection): LeaveRequest[] {
   const sorted = [...items].sort((a, b) => {
@@ -66,27 +67,6 @@ export function statusColor(status: LeaveStatus): 'default' | 'success' | 'warni
   }
 
   return 'default';
-}
-
-export function appendHistory(
-  record: LeaveRequest,
-  action: 'Edited' | 'Approved' | 'Rejected' | 'Cancelled' | 'Deleted' | 'Imported',
-  actorRole: ActorRole,
-  note?: string
-): LeaveRequest {
-  return {
-    ...record,
-    updatedAt: new Date().toISOString(),
-    history: [
-      ...record.history,
-      {
-        action,
-        at: new Date().toISOString(),
-        actorRole,
-        note
-      }
-    ]
-  };
 }
 
 export function downloadTextFile(content: string, filename: string, mimeType: string): void {

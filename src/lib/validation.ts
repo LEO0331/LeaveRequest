@@ -1,10 +1,10 @@
-import { LEAVE_QUOTAS } from './constants';
+import { LEAVE_QUOTAS, LEAVE_TYPES, USERS } from './constants';
 import { calculateDurationDays } from './date';
 import { LeaveRequest, LeaveRequestDraft, ValidationErrors } from '../types';
 
 export function hasOverlap(
   draft: LeaveRequestDraft,
-  existing: LeaveRequest[],
+  existing: readonly LeaveRequest[],
   editingId?: string
 ): boolean {
   if (!draft.userId || !draft.startDate || !draft.endDate) {
@@ -36,29 +36,37 @@ export function hasOverlap(
 
 export function validateDraft(
   draft: LeaveRequestDraft,
-  existing: LeaveRequest[],
-  editingId?: string
+  existing: readonly LeaveRequest[],
+  editingId?: string,
+  now = Date.now()
 ): ValidationErrors {
   const errors: ValidationErrors = {};
-  const now = Date.now();
   const duration = calculateDurationDays(draft.startDate, draft.endDate);
 
   if (!draft.userId) {
     errors.userId = 'Please select a user.';
+  } else if (!USERS.some(user => user.id === draft.userId)) {
+    errors.userId = 'Selected user was not found.';
   }
 
   if (!draft.leaveType) {
     errors.leaveType = 'Please select a leave type.';
+  } else if (!LEAVE_TYPES.includes(draft.leaveType)) {
+    errors.leaveType = 'Unknown leave type.';
   }
 
   if (!draft.startDate) {
     errors.startDate = 'Start date is required.';
+  } else if (!Number.isFinite(new Date(draft.startDate).getTime())) {
+    errors.startDate = 'Invalid start date.';
   } else if (new Date(draft.startDate).getTime() < now) {
     errors.startDate = 'Start date cannot be in the past.';
   }
 
   if (!draft.endDate) {
     errors.endDate = 'End date is required.';
+  } else if (!Number.isFinite(new Date(draft.endDate).getTime())) {
+    errors.endDate = 'Invalid end date.';
   }
 
   if (draft.startDate && draft.endDate) {
@@ -75,7 +83,7 @@ export function validateDraft(
     }
   }
 
-  if (draft.userId && draft.leaveType && duration > 0) {
+  if (!errors.userId && !errors.leaveType && draft.userId && draft.leaveType && duration > 0) {
     const usedDays = getUsedLeaveDays(existing, draft.userId, draft.leaveType, editingId);
     const quota = LEAVE_QUOTAS[draft.leaveType];
     const remaining = quota - usedDays;
@@ -95,7 +103,7 @@ export function validateDraft(
 }
 
 export function getUsedLeaveDays(
-  existing: LeaveRequest[],
+  existing: readonly LeaveRequest[],
   userId: string,
   leaveType: LeaveRequest['leaveType'],
   editingId?: string
