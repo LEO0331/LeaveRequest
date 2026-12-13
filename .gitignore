@@ -7,3 +7,6 @@ playwright-report/
 test-results/
 coverage-ci/
 .lighthouseci/
+.stryker-tmp/
+reports/mutation/
+stryker.log

@@ -17,7 +17,7 @@ jobs:
   verify:
     name: leave-request-tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       TZ: UTC
       CI: 'true'
@@ -29,10 +29,15 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tooling/advanced/package-lock.json
       - name: Verify npm version
         run: test "$(npm --version)" = "$(cat .npm-version)"
       - name: Install locked dependencies
         run: npm ci
+      - name: Install locked mutation tooling
+        run: npm ci --prefix tooling/advanced --ignore-scripts
       - name: Typecheck, source lint and architecture rules
         run: npm run check:static
       - name: Unit and UI tests with core coverage
@@ -43,6 +48,16 @@ jobs:
         with:
           name: leave-request-coverage
           path: coverage-ci/
+          if-no-files-found: ignore
+      - name: Targeted mutation testing
+        timeout-minutes: 10
+        run: npm run test:mutation
+      - name: Upload mutation diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: leave-request-mutation
+          path: reports/mutation/
           if-no-files-found: ignore
       - name: Typecheck and build production artifact
         run: npm run build

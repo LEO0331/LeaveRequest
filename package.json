@@ -15,7 +15,9 @@
     "test:e2e:build": "npm run build && npm run test:e2e",
     "lint": "node scripts/check-source.mjs",
     "test:architecture": "node --test scripts/check-source.test.mjs",
-    "check:static": "npm run typecheck && npm run lint && npm run test:architecture"
+    "check:static": "npm run typecheck && npm run lint && npm run test:architecture",
+    "test:properties": "vitest run src/domain/properties.test.ts src/domain/lifecycle-model.test.ts",
+    "test:mutation": "node tooling/advanced/node_modules/@stryker-mutator/core/bin/stryker.js run tooling/advanced/stryker.config.json"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -43,6 +45,7 @@
     "vite": "^6.4.5",
     "vite-plugin-compression": "^0.5.1",
     "vitest": "^4.1.11",
-    "vitest-axe": "^0.1.0"
+    "vitest-axe": "^0.1.0",
+    "fast-check": "4.11.0"
   }
 }

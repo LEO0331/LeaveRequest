@@ -1,0 +1,4 @@
+id,userId,leaveType,startDate,endDate,reason,status,createdAt,updatedAt
+gold-1,u-1,Personal,2026-04-20T00:00:00.000Z,2026-04-21T00:00:00.000Z,"Trip,
+""family""",Submitted,2026-04-13T08:00:00.000Z,2026-04-13T08:00:00.000Z
+gold-2,u-2,Sick,2026-04-20T00:00:00.000Z,2026-04-21T00:00:00.000Z,' =1+1,Rejected,2026-04-13T08:00:00.000Z,2026-04-13T08:00:00.000Z
