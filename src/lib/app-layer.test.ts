@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   actionDialogCopy,
-  appendHistory,
   buildPdfSummary,
   draftFromRequest,
   emptyDraft,
@@ -10,6 +9,7 @@ import {
   timestampSuffix
 } from './app-layer';
 import { LeaveRequest } from '../types';
+import { appendAudit } from '../domain/commands';
 
 const baseRequest: LeaveRequest = {
   id: 'r-1',
@@ -100,7 +100,7 @@ describe('app layer helpers', () => {
   });
 
   it('appends audit history entry with note', () => {
-    const updated = appendHistory(baseRequest, 'Approved', 'Manager', 'Looks good');
+    const updated = appendAudit(baseRequest, 'Approved', 'Manager', '2026-04-01T00:00:00.000Z', 'Looks good');
     expect(updated.history).toHaveLength(1);
     expect(updated.history[0].action).toBe('Approved');
     expect(updated.history[0].actorRole).toBe('Manager');

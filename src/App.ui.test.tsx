@@ -40,8 +40,7 @@ const mockRows: LeaveRequest[] = [
 
 vi.mock('./lib/storage', () => ({
   loadLeaveRequests: () => mockRows,
-  saveLeaveRequests: vi.fn(),
-  toLeaveRequest: vi.fn()
+  saveLeaveRequests: vi.fn()
 }));
 
 vi.mock('./lib/date', async (importOriginal) => {

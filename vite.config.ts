@@ -24,7 +24,7 @@ export default defineConfig({
     exclude: ['tests/e2e/**'],
     coverage: {
       provider: 'v8',
-      include: ['src/lib/app-layer.ts', 'src/lib/constants.ts', 'src/lib/csv.ts', 'src/lib/date.ts', 'src/lib/validation.ts'],
+      include: ['src/lib/app-layer.ts', 'src/lib/constants.ts', 'src/lib/csv.ts', 'src/lib/date.ts', 'src/lib/validation.ts', 'src/domain/commands.ts'],
       reportsDirectory: 'coverage-ci',
       reporter: ['text', 'json-summary', 'html'],
       thresholds: { lines: 80, statements: 80, branches: 75, functions: 85 }

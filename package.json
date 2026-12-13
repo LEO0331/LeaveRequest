@@ -12,7 +12,10 @@
     "test:e2e:headed": "playwright test --headed",
     "typecheck": "tsc -b",
     "test:coverage": "vitest run --coverage",
-    "test:e2e:build": "npm run build && npm run test:e2e"
+    "test:e2e:build": "npm run build && npm run test:e2e",
+    "lint": "node scripts/check-source.mjs",
+    "test:architecture": "node --test scripts/check-source.test.mjs",
+    "check:static": "npm run typecheck && npm run lint && npm run test:architecture"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

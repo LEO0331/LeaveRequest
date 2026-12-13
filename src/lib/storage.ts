@@ -1,6 +1,6 @@
 import { LEAVE_TYPES, STORAGE_KEY, USERS } from './constants';
 import { calculateDurationDays } from './date';
-import { LeaveAuditEntry, LeaveRequest, LeaveRequestDraft, LeaveStatus } from '../types';
+import { LeaveAuditEntry, LeaveRequest, LeaveStatus } from '../types';
 
 const STATUS_POOL: LeaveStatus[] = ['Submitted', 'Approved', 'Rejected'];
 const REASON_WORDS = [
@@ -139,38 +139,4 @@ export function loadLeaveRequests(): LeaveRequest[] {
 
 export function saveLeaveRequests(requests: LeaveRequest[]): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
-}
-
-export function toLeaveRequest(
-  draft: LeaveRequestDraft,
-  nowIso: string,
-  actorRole: 'Employee' | 'Manager'
-): LeaveRequest {
-  const user = USERS.find((entry) => entry.id === draft.userId);
-
-  if (!user) {
-    throw new Error('Selected user was not found.');
-  }
-
-  return {
-    id: draft.id ?? crypto.randomUUID(),
-    userId: user.id,
-    userName: user.name,
-    client: user.client,
-    leaveType: draft.leaveType as LeaveRequest['leaveType'],
-    startDate: new Date(draft.startDate).toISOString(),
-    endDate: new Date(draft.endDate).toISOString(),
-    reason: draft.reason.trim(),
-    durationDays: calculateDurationDays(draft.startDate, draft.endDate),
-    status: 'Submitted',
-    createdAt: nowIso,
-    updatedAt: nowIso,
-    history: [
-      {
-        action: 'Created',
-        at: nowIso,
-        actorRole
-      }
-    ]
-  };
 }
