@@ -2,44 +2,15 @@ import { expect, test } from '@playwright/test';
 
 const STORAGE_KEY = 'leave-requests-v1';
 
-function toDateTimeLocal(value: Date): string {
-  const year = value.getFullYear();
-  const month = `${value.getMonth() + 1}`.padStart(2, '0');
-  const day = `${value.getDate()}`.padStart(2, '0');
-  const hours = `${value.getHours()}`.padStart(2, '0');
-  const minutes = `${value.getMinutes()}`.padStart(2, '0');
-  return `${year}-${month}-${day}T${hours}:${minutes}`;
-}
-
-function nextBusinessDay(start: Date): Date {
-  const cursor = new Date(start);
-  while (cursor.getDay() === 0 || cursor.getDay() === 6) {
-    cursor.setDate(cursor.getDate() + 1);
-  }
-  return cursor;
-}
+// Fixed UTC clock and weekday inputs make browser verification reproducible.
+const FIXED_NOW = '2026-04-13T08:00:00.000Z';
 
 function buildFutureWindow(): { start: string; end: string } {
-  const base = new Date();
-  base.setDate(base.getDate() + 5);
-  base.setSeconds(0, 0);
-
-  const start = nextBusinessDay(base);
-  start.setHours(9, 0, 0, 0);
-
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-  const businessEnd = nextBusinessDay(end);
-  businessEnd.setHours(18, 0, 0, 0);
-
-  return {
-    start: toDateTimeLocal(start),
-    end: toDateTimeLocal(businessEnd)
-  };
+  return { start: '2026-04-15T09:00', end: '2026-04-16T18:00' };
 }
 
 async function openDashboard(page: import('@playwright/test').Page): Promise<void> {
-  await page.goto('/');
+  await page.goto('./');
   await page.getByRole('button', { name: /Enter Dashboard/i }).click();
   await expect(page.getByRole('heading', { name: /Leave Operations Studio/i })).toBeVisible();
 }
@@ -90,6 +61,7 @@ async function closeDrawer(page: import('@playwright/test').Page): Promise<void>
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date(FIXED_NOW));
   await page.addInitScript((key: string) => {
     window.localStorage.setItem(
       key,
@@ -125,7 +97,7 @@ test.describe('Leave management user flows', () => {
   });
 
   test('employee can create and cancel a request', async ({ page }) => {
-    const reason = `e2e-cancel-${Date.now()}`;
+    const reason = 'e2e-cancel-fixed';
 
     await openDashboard(page);
     await createRequest(page, { reason, leaveType: 'Sick' });
@@ -141,7 +113,7 @@ test.describe('Leave management user flows', () => {
   });
 
   test('manager can approve then delete a submitted request', async ({ page }) => {
-    const reason = `e2e-manager-${Date.now()}`;
+    const reason = 'e2e-manager-fixed';
 
     await openDashboard(page);
     await createRequest(page, { reason, leaveType: 'Vacation' });

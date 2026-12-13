@@ -1,68 +1,50 @@
 name: Lighthouse CI
 
 on:
-  pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   lighthouse:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
-
+    env:
+      TZ: UTC
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
           cache: npm
-
-      - name: Install dependencies
+      - name: Verify npm version
+        run: test "$(npm --version)" = "$(cat .npm-version)"
+      - name: Install locked dependencies
         run: npm ci
-
       - name: Build
         run: npm run build
-
       - name: Run Lighthouse CI
         id: lighthouse
-        uses: treosh/lighthouse-ci-action@v12
+        uses: treosh/lighthouse-ci-action@3e7e23fb74242897f95c0ba9cabad3d0227b9b18 # v12
+        # Allow diagnostics to run, then explicitly enforce the actual outcome.
         continue-on-error: true
         with:
           configPath: ./lighthouserc.json
           uploadArtifacts: true
           temporaryPublicStorage: true
-
       - name: Add Lighthouse summary
+        if: always()
+        env:
+          OUTCOME: ${{ steps.lighthouse.outcome }}
+          LINKS: ${{ steps.lighthouse.outputs.links }}
         run: |
-          echo "## Lighthouse Report URLs" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Step result: ${{ steps.lighthouse.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "${{ steps.lighthouse.outputs.links }}" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Comment PR with temporary dashboard URL
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const links = `${{ steps.lighthouse.outputs.links }}`.trim();
-            if (!links) return;
-
-            const body = [
-              '## Lighthouse temporary dashboard',
-              '',
-              links
-            ].join('\n');
-
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body
-            });
+          printf '## Lighthouse reports\n\nStep result: %s\n\n%s\n' "$OUTCOME" "$LINKS" >> "$GITHUB_STEP_SUMMARY"
+      - name: Enforce Lighthouse assertion outcome
+        if: always()
+        env:
+          OUTCOME: ${{ steps.lighthouse.outcome }}
+        run: test "$OUTCOME" = success

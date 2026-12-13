@@ -71,13 +71,13 @@ Validation runs on submit/save and blocks if:
 
 ### Prerequisites
 
-- Node.js 20+
-- npm
+- Node.js 22.23.5 (see `.node-version`)
+- npm 10.9.9 (see `.npm-version`)
 
 ### Install
 
 ```bash
-npm install
+npm ci
 ```
 
 ### Run Locally
@@ -101,8 +101,8 @@ npm test
 ### End-to-End Test (Playwright)
 
 ```bash
-npx playwright install chromium
-npm run test:e2e
+npx --no-install playwright install chromium
+npm run test:e2e:build
 ```
 
 ## Unit Tests
@@ -158,25 +158,11 @@ Workflow file:
 - [.github/workflows/deploy.yml](/Users/Leo/Documents/LeaveRequest/.github/workflows/deploy.yml)
 - [.github/workflows/lighthouse.yml](/Users/Leo/Documents/LeaveRequest/.github/workflows/lighthouse.yml)
 
-On push to `main` (or manual trigger), the workflow:
+The [quality and deployment workflow](.github/workflows/deploy.yml) runs on every pull request, main push and manual dispatch. It installs locked dependencies, checks coverage, builds once for release, tests the production artifact in Chromium, and runs the Lighthouse assertion job. The stable `leave-request-quality` aggregate check succeeds only when both verification jobs pass. Only main can deploy, and deployment consumes the exact artifact verified by Playwright.
 
-1. Runs `npm ci`
-2. Runs `npm test`
-3. Runs `npm run build`
-4. Deploys `dist/` to GitHub Pages
+Lighthouse reports remain available in Actions artifacts and the run summary. Accessibility, SEO and best-practice scores must be at least 0.90; performance below 0.85 is warning-only. The separate Lighthouse workflow can also be dispatched manually. Report generation does not turn an assertion failure into success.
 
-Lighthouse CI (PR + manual trigger):
-
-1. Builds production assets
-2. Runs Lighthouse against `http://127.0.0.1:4173/LeaveRequest/`
-3. Uploads a temporary public report dashboard URL
-4. Writes the URL to the GitHub Action Summary
-5. Posts the URL as a PR comment (pull requests only)
-6. Enforces category gates for accessibility, SEO, and best practices; performance is reported as warning for trend tracking
-
-### Required GitHub Setting
-
-- Set Pages source to **GitHub Actions** in repository settings.
+See [CI verification and release gates](docs/quality-gates.md) for commands, coverage scope, pinned versions and repository settings.
 
 ## Maintainability Notes
 
