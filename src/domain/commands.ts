@@ -1,6 +1,6 @@
 import type { ActorRole, LeaveAuditEntry, LeaveRequest, LeaveRequestDraft, LeaveStatus, LeaveType, User, ValidationErrors } from '../types';
 import { USERS, LEAVE_TYPES } from '../lib/constants';
-import { calculateDurationDays } from '../lib/date';
+import { calculateDurationDays, parseDate } from '../lib/date';
 import { validateDraft } from '../lib/validation';
 
 export type ActionType = 'cancel' | 'delete' | 'approve' | 'reject';
@@ -16,7 +16,7 @@ export type DomainError =
   | { code: 'validation'; fields: ValidationErrors }
   | { code: 'forbidden' | 'not-found' | 'conflict'; message: string };
 export type CommandResult =
-  | { ok: true; requests: LeaveRequest[]; selectedId: string | null }
+  | { ok: true; requests: LeaveRequest[]; selectedId: string | null; importedCount?: number; importRejections?: { index: number; reason: string }[] }
   | { ok: false; error: DomainError };
 
 const validated = Symbol('validated-draft');
@@ -32,8 +32,8 @@ type ValidatedDraft = Readonly<{
 
 type DraftResult = { ok: true; value: ValidatedDraft } | { ok: false; error: DomainError };
 
-export function refineDraft(draft: LeaveRequestDraft, requests: readonly LeaveRequest[], now: number, editingId?: string): DraftResult {
-  const fields = validateDraft(draft, requests, editingId, now);
+export function refineDraft(draft: LeaveRequestDraft, requests: readonly LeaveRequest[], now: number, editingId?: string, policy: 'new' | 'historical-active' | 'historical-inactive' = 'new'): DraftResult {
+  const fields = validateDraft(draft, requests, editingId, now, policy);
   const user = USERS.find(entry => entry.id === draft.userId);
   const leaveType = draft.leaveType;
   if (!user || !leaveType || !LEAVE_TYPES.includes(leaveType) || Object.keys(fields).length) {
@@ -45,8 +45,8 @@ export function refineDraft(draft: LeaveRequestDraft, requests: readonly LeaveRe
       [validated]: true,
       user,
       leaveType,
-      startDate: new Date(draft.startDate).toISOString(),
-      endDate: new Date(draft.endDate).toISOString(),
+      startDate: new Date(parseDate(draft.startDate)).toISOString(),
+      endDate: new Date(parseDate(draft.endDate)).toISOString(),
       reason: draft.reason.trim(),
       durationDays: calculateDurationDays(draft.startDate, draft.endDate)
     }
@@ -90,16 +90,28 @@ export function executeCommand(requests: readonly LeaveRequest[], command: Leave
   const at = new Date(now).toISOString();
   if (command.kind === 'import') {
     if (role !== 'Manager') return { ok: false, error: { code: 'forbidden', message: 'Only managers may import requests.' } };
-    // Legacy bulk-import policy, intentionally retained until PR C replaces it
-    // with row-level domain validation. The adapter supplies parsed rows.
     const map = new Map(requests.map(row => [row.id, row]));
-    for (const row of command.rows) {
+    const seen = new Set<string>();
+    const importRejections: { index: number; reason: string }[] = [];
+    let importedCount = 0;
+    for (const [index, row] of command.rows.entries()) {
       const previous = map.get(row.id);
-      map.set(row.id, previous
-        ? appendAudit({ ...previous, ...row, history: previous.history }, 'Imported', role, at, 'Row updated from CSV import')
-        : { ...row, updatedAt: at, history: [{ action: 'Imported', at, actorRole: role }] });
+      const reject = (reason: string) => importRejections.push({ index, reason });
+      if (!row.id.trim() || seen.has(row.id)) { reject('Duplicate or empty request ID'); continue; }
+      seen.add(row.id);
+      if (!['Submitted', 'Approved', 'Rejected', 'Cancelled'].includes(row.status)) { reject('Unknown status'); continue; }
+      if (previous && previous.status !== row.status) { reject('CSV cannot change existing status; use a lifecycle action'); continue; }
+      if (!Number.isFinite(parseDate(row.createdAt)) || !Number.isFinite(parseDate(row.updatedAt)) || parseDate(row.createdAt) > parseDate(row.updatedAt)) { reject('Invalid audit timestamps'); continue; }
+      const active = row.status === 'Submitted' || row.status === 'Approved';
+      const result = refineDraft(row, [...map.values()], now, previous?.id, active ? 'historical-active' : 'historical-inactive');
+      if (!result.ok) { reject(result.error.code === 'validation' ? Object.values(result.error.fields).join('; ') : result.error.message); continue; }
+      const candidate = { ...recordFromDraft(result.value, row.id, at, role), status: row.status, createdAt: previous?.createdAt ?? new Date(parseDate(row.createdAt)).toISOString() };
+      if (previous && ['userId', 'leaveType', 'startDate', 'endDate', 'reason', 'durationDays'].every(key => previous[key as keyof LeaveRequest] === candidate[key as keyof LeaveRequest])) continue;
+      if (previous && !active) { reject('Terminal requests cannot be edited'); continue; }
+      map.set(row.id, appendAudit({ ...candidate, history: previous?.history ?? [] }, 'Imported', role, at, previous ? 'Row updated from CSV import' : undefined));
+      importedCount++;
     }
-    return { ok: true, requests: [...map.values()], selectedId: null };
+    return { ok: true, requests: [...map.values()], selectedId: null, importedCount, importRejections };
   }
   if (command.kind === 'create') {
     if (role !== 'Employee' && role !== 'Manager') return { ok: false, error: { code: 'forbidden', message: 'Invalid role.' } };

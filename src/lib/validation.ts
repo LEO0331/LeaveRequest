@@ -1,5 +1,5 @@
 import { LEAVE_QUOTAS, LEAVE_TYPES, USERS } from './constants';
-import { calculateDurationDays } from './date';
+import { calculateDurationDays, parseDate, DAY_MS, MAX_RANGE_DAYS } from './date';
 import { LeaveRequest, LeaveRequestDraft, ValidationErrors } from '../types';
 
 export function hasOverlap(
@@ -11,8 +11,8 @@ export function hasOverlap(
     return false;
   }
 
-  const start = new Date(draft.startDate).getTime();
-  const end = new Date(draft.endDate).getTime();
+  const start = parseDate(draft.startDate);
+  const end = parseDate(draft.endDate);
 
   return existing.some((record) => {
     if (record.id === editingId) {
@@ -27,8 +27,8 @@ export function hasOverlap(
       return false;
     }
 
-    const recordStart = new Date(record.startDate).getTime();
-    const recordEnd = new Date(record.endDate).getTime();
+    const recordStart = parseDate(record.startDate);
+    const recordEnd = parseDate(record.endDate);
 
     return start < recordEnd && end > recordStart;
   });
@@ -38,7 +38,8 @@ export function validateDraft(
   draft: LeaveRequestDraft,
   existing: readonly LeaveRequest[],
   editingId?: string,
-  now = Date.now()
+  now = Date.now(),
+  policy: 'new' | 'historical-active' | 'historical-inactive' = 'new'
 ): ValidationErrors {
   const errors: ValidationErrors = {};
   const duration = calculateDurationDays(draft.startDate, draft.endDate);
@@ -57,36 +58,38 @@ export function validateDraft(
 
   if (!draft.startDate) {
     errors.startDate = 'Start date is required.';
-  } else if (!Number.isFinite(new Date(draft.startDate).getTime())) {
+  } else if (!Number.isFinite(parseDate(draft.startDate))) {
     errors.startDate = 'Invalid start date.';
-  } else if (new Date(draft.startDate).getTime() < now) {
+  } else if (policy === 'new' && parseDate(draft.startDate) < now) {
     errors.startDate = 'Start date cannot be in the past.';
   }
 
   if (!draft.endDate) {
     errors.endDate = 'End date is required.';
-  } else if (!Number.isFinite(new Date(draft.endDate).getTime())) {
+  } else if (!Number.isFinite(parseDate(draft.endDate))) {
     errors.endDate = 'Invalid end date.';
   }
 
   if (draft.startDate && draft.endDate) {
-    if (new Date(draft.endDate).getTime() < new Date(draft.startDate).getTime()) {
+    if (parseDate(draft.endDate) < parseDate(draft.startDate)) {
       errors.endDate = 'End date cannot be before the start date.';
     }
 
-    if (duration <= 0) {
+    if (parseDate(draft.endDate) - parseDate(draft.startDate) > MAX_RANGE_DAYS * DAY_MS) {
+      errors.duration = 'Date range cannot exceed 366 days.';
+    } else if (duration <= 0) {
       errors.duration = 'Calculated duration must be greater than zero.';
     }
 
-    if (hasOverlap(draft, existing, editingId)) {
+    if (policy !== 'historical-inactive' && hasOverlap(draft, existing, editingId)) {
       errors.overlap = 'This request overlaps with an existing leave period.';
     }
   }
 
-  if (!errors.userId && !errors.leaveType && draft.userId && draft.leaveType && duration > 0) {
+  if (policy !== 'historical-inactive' && !errors.userId && !errors.leaveType && draft.userId && draft.leaveType && duration > 0) {
     const usedDays = getUsedLeaveDays(existing, draft.userId, draft.leaveType, editingId);
     const quota = LEAVE_QUOTAS[draft.leaveType];
-    const remaining = quota - usedDays;
+    const remaining = (quota * 100 - Math.round(usedDays * 100)) / 100;
 
     if (duration > remaining) {
       errors.balance = `Insufficient balance. Remaining ${remaining.toFixed(2)} days, requested ${duration.toFixed(2)} days.`;
@@ -120,5 +123,5 @@ export function getUsedLeaveDays(
 
       return record.status === 'Submitted' || record.status === 'Approved';
     })
-    .reduce((sum, record) => sum + record.durationDays, 0);
+    .reduce((sum, record) => sum + Math.round(Math.max(0, Number.isFinite(record.durationDays) ? record.durationDays : 0) * 100), 0) / 100;
 }

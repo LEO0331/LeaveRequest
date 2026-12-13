@@ -1,142 +1,96 @@
 import { LEAVE_TYPES, STORAGE_KEY, USERS } from './constants';
-import { calculateDurationDays } from './date';
-import { LeaveAuditEntry, LeaveRequest, LeaveStatus } from '../types';
+import { calculateDurationDays, DAY_MS, parseDate } from './date';
+import type { LeaveAuditEntry, LeaveRequest } from '../types';
 
-const STATUS_POOL: LeaveStatus[] = ['Submitted', 'Approved', 'Rejected'];
-const REASON_WORDS = [
-  'client',
-  'handoff',
-  'family',
-  'medical',
-  'travel',
-  'planning',
-  'support',
-  'coverage',
-  'recovery',
-  'appointment',
-  'event',
-  'personal'
-];
+export type StoreSnapshot =
+  | { kind: 'ready'; requests: LeaveRequest[]; raw: string }
+  | { kind: 'blocked'; requests: LeaveRequest[]; raw: string | null; message: string };
 
-function mulberry32(seed: number): () => number {
-  let t = seed >>> 0;
-  return () => {
-    t += 0x6d2b79f5;
-    let n = Math.imul(t ^ (t >>> 15), 1 | t);
-    n ^= n + Math.imul(n ^ (n >>> 7), 61 | n);
-    return ((n ^ (n >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function randomInt(next: () => number, min: number, max: number): number {
-  return Math.floor(next() * (max - min + 1)) + min;
-}
-
-function pick<T>(next: () => number, list: readonly T[]): T {
-  return list[randomInt(next, 0, list.length - 1)];
-}
-
-function seededReason(next: () => number): string {
-  const length = randomInt(next, 3, 8);
-  const words = Array.from({ length }, () => pick(next, REASON_WORDS));
-  const sentence = `${words.join(' ')} request`;
-  return sentence.slice(0, 50);
-}
-
-function createSeedData(count = 10000): LeaveRequest[] {
-  const next = mulberry32(20260330);
-  const now = Date.now();
-
-  return Array.from({ length: count }).map((_, index) => {
-    const user = pick(next, USERS);
-    const leaveType = pick(next, LEAVE_TYPES);
-    const startOffsetDays = randomInt(next, 1, 180);
-    const startHourOffset = randomInt(next, 0, 20);
-    const durationHours = randomInt(next, 8, 240);
-
-    const startDate = new Date(now + (startOffsetDays * 24 + startHourOffset) * 60 * 60 * 1000);
-    const endDate = new Date(startDate.getTime() + durationHours * 60 * 60 * 1000);
-    const reason = seededReason(next).trim();
-
-    const status = pick(next, STATUS_POOL);
-    const createdAt = new Date().toISOString();
-
-    const history: LeaveAuditEntry[] = [
-      {
-        action: 'Created',
-        at: createdAt,
-        actorRole: 'Employee'
-      }
-    ];
-
-    if (status === 'Approved') {
-      history.push({ action: 'Approved', at: createdAt, actorRole: 'Manager' });
+export function createDemoData(now: number): LeaveRequest[] {
+  const at = new Date(now).toISOString();
+  const rows: LeaveRequest[] = [];
+  for (const [index, user] of USERS.entries()) {
+    for (const [slot, leaveType] of LEAVE_TYPES.entries()) {
+      let day = Math.floor(now / DAY_MS) * DAY_MS + (2 + slot * 7) * DAY_MS;
+      while (calculateDurationDays(new Date(day).toISOString(), new Date(day + DAY_MS).toISOString()) !== 1) day += DAY_MS;
+      const status = slot === 0 ? 'Submitted' : slot === 1 ? 'Approved' : slot === 2 ? 'Rejected' : 'Cancelled';
+      const history: LeaveAuditEntry[] = [{ action: 'Created', at, actorRole: 'Employee' }];
+      if (status !== 'Submitted') history.push({ action: status, at, actorRole: status === 'Cancelled' ? 'Employee' : 'Manager' });
+      rows.push({ id: 'demo-' + index + '-' + slot, userId: user.id, userName: user.name, client: user.client, leaveType,
+        startDate: new Date(day).toISOString(), endDate: new Date(day + DAY_MS).toISOString(), reason: 'Demo leave request',
+        durationDays: 1, status, createdAt: at, updatedAt: at, history });
     }
+  }
+  return rows;
+}
 
-    if (status === 'Rejected') {
-      history.push({ action: 'Rejected', at: createdAt, actorRole: 'Manager' });
-    }
-
-    return {
-      id: `seed-${index + 1}`,
-      userId: user.id,
-      userName: user.name,
-      client: user.client,
-      leaveType,
-      startDate: startDate.toISOString(),
-      endDate: endDate.toISOString(),
-      reason,
-      durationDays: calculateDurationDays(startDate.toISOString(), endDate.toISOString()),
-      status,
-      createdAt,
-      updatedAt: createdAt,
-      history
-    };
+// Explicit opt-in performance fixture; never seeded into normal browser storage.
+export function createStressData(now: number, count = 10000): LeaveRequest[] {
+  const demo = createDemoData(now);
+  return Array.from({ length: count }, (_, index) => {
+    const row = demo[index % demo.length];
+    return { ...row, id: 'stress-' + index, status: 'Rejected', history: [
+      { action: 'Created', at: row.createdAt, actorRole: 'Employee' },
+      { action: 'Rejected', at: row.createdAt, actorRole: 'Manager' }
+    ] };
   });
 }
 
-export function loadLeaveRequests(): LeaveRequest[] {
-  const raw = localStorage.getItem(STORAGE_KEY);
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-  if (!raw) {
-    const seed = createSeedData();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
-    return seed;
-  }
+function isDate(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(parseDate(value));
+}
 
+function isAudit(value: unknown): value is LeaveAuditEntry {
+  return isObject(value) && ['Created', 'Edited', 'Approved', 'Rejected', 'Cancelled', 'Deleted', 'Imported'].some(action => action === value.action)
+    && isDate(value.at) && (value.actorRole === 'Employee' || value.actorRole === 'Manager')
+    && (value.note === undefined || typeof value.note === 'string');
+}
+
+// Structural compatibility for previously stored demo rows: legacy zero-day
+// records are preserved, not silently rewritten. New commands require >0.
+function isRecord(value: unknown): value is LeaveRequest {
+  return isObject(value) && typeof value.id === 'string' && Boolean(value.id.trim())
+    && typeof value.userId === 'string' && USERS.some(user => user.id === value.userId)
+    && typeof value.userName === 'string' && typeof value.client === 'string'
+    && LEAVE_TYPES.some(type => type === value.leaveType)
+    && typeof value.reason === 'string' && value.reason.trim().length > 0 && value.reason.length <= 50
+    && typeof value.durationDays === 'number' && Number.isFinite(value.durationDays) && value.durationDays >= 0
+    && isDate(value.startDate) && isDate(value.endDate) && parseDate(value.endDate) > parseDate(value.startDate)
+    && isDate(value.createdAt) && isDate(value.updatedAt) && parseDate(value.createdAt) <= parseDate(value.updatedAt)
+    && ['Submitted', 'Approved', 'Rejected', 'Cancelled'].some(status => status === value.status)
+    && Array.isArray(value.history) && value.history.every(isAudit);
+}
+
+export function decodeStored(raw: string): LeaveRequest[] {
+  const value: unknown = JSON.parse(raw);
+  if (!Array.isArray(value) || !value.every(isRecord)) throw new Error('Invalid saved request records');
+  if (new Set(value.map(row => row.id)).size !== value.length) throw new Error('Duplicate saved request IDs');
+  return value;
+}
+
+export function loadLeaveRequests(store?: Storage, now = Date.now()): StoreSnapshot {
+  let raw: string | null = null;
   try {
-    const parsed = JSON.parse(raw) as LeaveRequest[];
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      const seed = createSeedData();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
-      return seed;
-    }
-
-    return parsed.map((item) => {
-      const createdAt = item.createdAt ?? new Date().toISOString();
-      return {
-        ...item,
-        status: item.status ?? 'Submitted',
-        updatedAt: item.updatedAt ?? createdAt,
-        history:
-          item.history && item.history.length > 0
-            ? item.history
-            : [
-                {
-                  action: 'Imported',
-                  at: createdAt,
-                  actorRole: 'Manager'
-                }
-              ]
-      };
-    });
+    const target = store ?? localStorage;
+    raw = target.getItem(STORAGE_KEY);
+    if (raw !== null) return { kind: 'ready', requests: decodeStored(raw), raw };
+    const requests = createDemoData(now);
+    raw = JSON.stringify(requests);
+    target.setItem(STORAGE_KEY, raw);
+    return { kind: 'ready', requests, raw };
   } catch {
-    const seed = createSeedData();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
-    return seed;
+    return { kind: 'blocked', requests: [], raw, message: 'Saved data could not be read or initialized. Writes are blocked; export the original data if available and reload after recovery.' };
   }
 }
 
-export function saveLeaveRequests(requests: LeaveRequest[]): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
+export function saveLeaveRequests(requests: LeaveRequest[], expectedRaw: string, store?: Storage): string {
+  const target = store ?? localStorage;
+  if (target.getItem(STORAGE_KEY) !== expectedRaw) throw new Error('Saved data changed in another tab. Reload before editing.');
+  const raw = JSON.stringify(requests);
+  target.setItem(STORAGE_KEY, raw);
+  return raw;
 }

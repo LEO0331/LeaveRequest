@@ -68,15 +68,15 @@ describe('csv helpers', () => {
     expect(lines).toHaveLength(2);
   });
 
-  it('falls back to Submitted when import status is unknown', () => {
+  it('rejects unknown status instead of silently changing it', () => {
     const content = [
       'id,userId,leaveType,startDate,endDate,reason,status,createdAt,updatedAt',
       'r-10,u-1,Vacation,2026-04-10T08:00:00.000Z,2026-04-11T08:00:00.000Z,Trip,UnknownStatus,2026-03-01T00:00:00.000Z,2026-03-01T00:00:00.000Z'
     ].join('\n');
 
     const result = parseCsv(content);
-    expect(result.rows).toHaveLength(1);
-    expect(result.rows[0].status).toBe('Submitted');
+    expect(result.rows).toHaveLength(0);
+    expect(result.errors[0].reason).toContain('Unknown status');
   });
 
   it('sanitizes dangerous values in error csv export', () => {
@@ -86,5 +86,34 @@ describe('csv helpers', () => {
 
     expect(csv).toContain("'=BAD()");
     expect(csv).toContain("'+row,data");
+  });
+});
+
+describe('record-oriented CSV', () => {
+  const header = 'id,userId,leaveType,startDate,endDate,reason,status,createdAt,updatedAt';
+  const at = Date.parse('2026-04-13T00:00:00Z');
+  const row = (id: string, reason: string, status = 'Submitted') =>
+    [id, 'u-1', 'Vacation', '2026-04-15T09:00:00Z', '2026-04-16T09:00:00Z', reason, status, '', ''].join(',');
+
+  it('accepts BOM, CRLF, quoted commas/newlines and escaped quotes; tracks physical lines', () => {
+    const content = '\uFEFF' + header + '\r\n' + row('a', '"Trip,\r\n""family"""') + '\r\n' + row('b', 'Other');
+    const result = parseCsv(content, at);
+    expect(result.errors).toEqual([]);
+    expect(result.rows.map(r => r.reason)).toEqual(['Trip,\r\n"family"', 'Other']);
+    expect(result.sources.map(s => s.rowNumber)).toEqual([2, 4]);
+    expect(parseCsv(requestsToCsv(result.rows), at).rows.map(r => r.reason)).toEqual(result.rows.map(r => r.reason));
+  });
+
+  it('rejects malformed quoting, duplicate headers, invalid dates and duplicate IDs', () => {
+    const result = parseCsv([header, row('a', 'Okay'), row('a', 'Duplicate'), row('b', 'bad"quote'), row('c', 'x'.repeat(51)), row('d', 'Fine').replace('2026-04-15', '2026-02-30'), row('e', 'Fine').replace('2026-04-16', '2026-04-14'), row('f', '"unfinished')].join('\n'), at);
+    expect(result.rows).toHaveLength(1);
+    expect(result.errors.map(e => e.rowNumber)).toEqual([3, 4, 5, 6, 7, 8]);
+    expect(parseCsv(header + ',id\n' + row('a', 'Okay') + ',a', at).errors[0].reason).toMatch(/duplicate/i);
+  });
+
+  it('defaults missing status and injected ID/time, and neutralizes leading whitespace formulas', () => {
+    const result = parseCsv(header + '\n' + row('', 'Okay', ''), at, () => 'fixed-id');
+    expect(result.rows[0]).toMatchObject({ id: 'fixed-id', status: 'Submitted', createdAt: new Date(at).toISOString() });
+    expect(requestsToCsv([{ ...result.rows[0], reason: ' =1+1' }])).toContain("' =1+1");
   });
 });

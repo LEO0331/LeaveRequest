@@ -1,4 +1,5 @@
 import { LeaveRequest } from '../types';
+import { formatDateTime } from './date';
 
 export interface PdfFilterSummary {
   role: string;
@@ -11,7 +12,7 @@ export interface PdfFilterSummary {
 }
 
 function shortDate(iso: string): string {
-  return new Date(iso).toLocaleString();
+  return formatDateTime(iso);
 }
 
 export async function exportRequestsToPdf(

@@ -40,7 +40,7 @@ import {
 } from './lib/app-layer';
 import { LEAVE_QUOTAS, LEAVE_TYPES, USERS } from './lib/constants';
 import { csvTemplate, importErrorsToCsv, parseCsv, requestsToCsv } from './lib/csv';
-import { calculateDurationDays } from './lib/date';
+import { calculateDurationDays, parseDate } from './lib/date';
 import { exportRequestsToPdf } from './lib/pdf';
 import { loadLeaveRequests, saveLeaveRequests } from './lib/storage';
 import { canExecute, executeCommand } from './domain/commands';
@@ -50,7 +50,12 @@ import { ActorRole, LeaveRequest, LeaveRequestDraft, LeaveStatus, ValidationErro
 
 export default function App() {
   const [viewMode, setViewMode] = useState<'home' | 'dashboard'>('home');
-  const [requests, setRequests] = useState<LeaveRequest[]>(() => loadLeaveRequests());
+  const [initialStore] = useState(() => loadLeaveRequests());
+  const [requests, setRequests] = useState<LeaveRequest[]>(initialStore.requests);
+  const [storageProblem, setStorageProblem] = useState(initialStore.kind === 'blocked' ? initialStore.message : '');
+  const committed = useRef(initialStore);
+  const revision = useRef(0);
+  const importTicket = useRef(0);
   const [actingRole, setActingRole] = useState<ActorRole>('Employee');
   const [globalSearch, setGlobalSearch] = useState('');
   const [userFilter, setUserFilter] = useState('all');
@@ -98,15 +103,15 @@ export default function App() {
       }
 
       if (startFromFilter) {
-        const startAt = new Date(startFromFilter).getTime();
-        if (new Date(item.startDate).getTime() < startAt) {
+        const startAt = parseDate(startFromFilter);
+        if (parseDate(item.startDate) < startAt) {
           return false;
         }
       }
 
       if (endToFilter) {
-        const endAt = new Date(endToFilter).getTime();
-        if (new Date(item.endDate).getTime() > endAt) {
+        const endAt = parseDate(endToFilter);
+        if (parseDate(item.endDate) > endAt) {
           return false;
         }
       }
@@ -218,10 +223,26 @@ export default function App() {
   }
 
   function persistAndNotify(next: LeaveRequest[], message: string): void {
-    saveLeaveRequests(next);
+    if (storageProblem || committed.current.kind !== 'ready') throw new Error('Saved data is blocked. Reload after recovery.');
+    const raw = saveLeaveRequests(next, committed.current.raw);
+    committed.current = { kind: 'ready', requests: next, raw };
+    revision.current++;
     setRequests(next);
+    setShowError(false);
     setSuccessMessage(message);
     setShowSuccess(true);
+  }
+
+  function changeRole(role: ActorRole): void {
+    revision.current++;
+    setActingRole(role);
+  }
+
+  function reportFailure(error: unknown, fallback: string): void {
+    setShowSuccess(false);
+    setErrorMessage(error instanceof Error && error.message.includes('another tab') ? error.message : fallback);
+    setShowError(true);
+    if (error instanceof Error && error.message.includes('another tab')) setStorageProblem(error.message);
   }
 
   function commandContext(): CommandContext {
@@ -245,7 +266,7 @@ export default function App() {
         reportDomainError({ code: 'not-found', message: 'Request no longer exists.' });
         return;
       }
-      const result = executeCommand(requests, isEditMode && formDraft.id
+      const result = executeCommand(committed.current.requests, isEditMode && formDraft.id
         ? { kind: 'edit', id: formDraft.id, draft: formDraft }
         : { kind: 'create', draft: formDraft }, commandContext());
       if (!result.ok) {
@@ -255,9 +276,8 @@ export default function App() {
       persistAndNotify(result.requests, isEditMode ? 'Leave request updated.' : 'Leave request submitted.');
       setFormOpen(false);
       setSelectedId(result.selectedId);
-    } catch {
-      setErrorMessage('Unable to save the request. Please try again.');
-      setShowError(true);
+    } catch (error) {
+      reportFailure(error, 'Unable to save the request. Saved data was not changed.');
     } finally {
       setIsSubmitting(false);
     }
@@ -272,7 +292,7 @@ export default function App() {
     if (!actionTarget || !actionType) return;
     setIsActionPending(true);
     try {
-      const result = executeCommand(requests, { kind: actionType, id: actionTarget.id }, commandContext());
+      const result = executeCommand(committed.current.requests, { kind: actionType, id: actionTarget.id }, commandContext());
       if (!result.ok) {
         reportDomainError(result.error);
         return;
@@ -285,9 +305,8 @@ export default function App() {
       };
       persistAndNotify(result.requests, messages[actionType]);
       if (actionType === 'delete' && selectedId === actionTarget.id) setSelectedId(null);
-    } catch {
-      setErrorMessage('Unable to update the request. Please try again.');
-      setShowError(true);
+    } catch (error) {
+      reportFailure(error, 'Unable to update the request. Saved data was not changed.');
     } finally {
       setActionType(null);
       setActionTarget(null);
@@ -328,59 +347,45 @@ export default function App() {
 
   async function handleImportFile(event: ChangeEvent<HTMLInputElement>): Promise<void> {
     const file = event.target.files?.[0];
-    if (!file) {
+    event.target.value = '';
+    if (!file) return;
+    const ticket = ++importTicket.current;
+    const baseRevision = revision.current;
+    const stale = () => ticket !== importTicket.current || baseRevision !== revision.current;
+    if (actingRole !== 'Manager' || committed.current.kind !== 'ready' || storageProblem) {
+      reportFailure(null, 'Only managers with available storage may import requests.');
       return;
     }
-
-    const isCsvName = file.name.toLowerCase().endsWith('.csv');
-    if (!isCsvName) {
-      setErrorMessage('Only .csv files are allowed for import.');
-      setShowError(true);
-      event.target.value = '';
+    if (!file.name.toLowerCase().endsWith('.csv') || file.size > 2 * 1024 * 1024) {
+      reportFailure(null, 'Import requires a .csv file no larger than 2MB.');
       return;
     }
-
-    const maxImportBytes = 2 * 1024 * 1024;
-    if (file.size > maxImportBytes) {
-      setErrorMessage('CSV import file is too large. Maximum supported size is 2MB.');
-      setShowError(true);
-      event.target.value = '';
-      return;
-    }
-
     try {
       const content = await file.text();
-      const { rows: parsedRows, errors: importErrors } = parseCsv(content);
-
-      if (importErrors.length > 0) {
-        const report = importErrorsToCsv(importErrors);
-        const stamp = timestampSuffix();
-        downloadTextFile(report, `leave-import-errors-${stamp}.csv`, 'text/csv;charset=utf-8;');
-      }
-
-      if (parsedRows.length === 0) {
-        setErrorMessage(
-          importErrors.length > 0
-            ? 'No valid rows imported. Error report downloaded.'
-            : 'No valid rows found in CSV import file.'
-        );
-        setShowError(true);
+      if (stale()) {
+        if (ticket === importTicket.current) reportFailure(null, 'Import cancelled because the data or role changed. Select the file again.');
         return;
       }
-
-      const result = executeCommand(requests, { kind: 'import', rows: parsedRows }, commandContext());
-      if (!result.ok) {
-        reportDomainError(result.error);
+      const context = commandContext();
+      const { rows, errors, sources } = parseCsv(content, context.now, context.newId);
+      const result = executeCommand(committed.current.requests, { kind: 'import', rows }, context);
+      if (!result.ok) { reportDomainError(result.error); return; }
+      for (const rejection of result.importRejections ?? []) {
+        errors.push({ ...sources[rejection.index], reason: rejection.reason });
+      }
+      errors.sort((a, b) => a.rowNumber - b.rowNumber);
+      if (errors.length) {
+        downloadTextFile(importErrorsToCsv(errors), `leave-import-errors-${timestampSuffix()}.csv`, 'text/csv;charset=utf-8;');
+      }
+      const count = result.importedCount ?? 0;
+      if (!count) {
+        reportFailure(null, errors.length ? 'No changes imported. Error report downloaded.' : 'No new or changed records in CSV.');
         return;
       }
-      const suffix =
-        importErrors.length > 0 ? ` ${importErrors.length} row error(s) reported in download.` : '';
-      persistAndNotify(result.requests, `Imported ${parsedRows.length} record(s) from CSV.${suffix}`);
-    } catch {
-      setErrorMessage('CSV import failed. Please verify file format.');
-      setShowError(true);
-    } finally {
-      event.target.value = '';
+      const suffix = errors.length ? ` ${errors.length} row error(s) reported in download.` : '';
+      persistAndNotify(result.requests, `Imported ${count} record(s) from CSV.${suffix}`);
+    } catch (error) {
+      if (!stale()) reportFailure(error, 'CSV import failed. Saved data was not changed.');
     }
   }
 
@@ -407,6 +412,11 @@ export default function App() {
 
   return (
     <Container maxWidth="xl" className="editorial-shell" sx={{ py: { xs: 2.2, md: 4 }, px: { xs: 1.1, sm: 2.3 } }}>
+      {storageProblem && (
+        <Alert severity="error" action={initialStore.kind === 'blocked' && initialStore.raw !== null ? (
+          <Button color="inherit" onClick={() => downloadTextFile(initialStore.raw ?? '', 'leave-storage-recovery.json', 'application/json')}>Export original</Button>
+        ) : undefined}>{storageProblem}</Alert>
+      )}
       {viewMode === 'home' ? (
         <Stack spacing={{ xs: 1.6, md: 2.4 }}>
           <Box className="stagger-reveal">
@@ -488,14 +498,14 @@ export default function App() {
 
           <Toolbar
             actingRole={actingRole}
-            onChangeRole={setActingRole}
+            onChangeRole={changeRole}
             onExportCsv={handleExportCsv}
             onExportPdf={() => {
               void handleExportPdf();
             }}
             isExportingPdf={isExportingPdf}
             onImportCsv={() => importInputRef.current?.click()}
-            canImportCsv={actingRole === 'Manager'}
+            canImportCsv={actingRole === 'Manager' && !storageProblem}
             onDownloadTemplate={handleDownloadTemplate}
             onAddRequest={openCreateForm}
           />
@@ -635,7 +645,7 @@ export default function App() {
               value={formDraft.startDate}
               onChange={(event) => handleFormField('startDate', event.target.value)}
               error={Boolean(formErrors.startDate)}
-              helperText={formErrors.startDate}
+              helperText={formErrors.startDate || 'UTC company time'}
               fullWidth
             />
 
@@ -646,7 +656,7 @@ export default function App() {
               value={formDraft.endDate}
               onChange={(event) => handleFormField('endDate', event.target.value)}
               error={Boolean(formErrors.endDate)}
-              helperText={formErrors.endDate}
+              helperText={formErrors.endDate || 'UTC company time'}
               fullWidth
             />
 
