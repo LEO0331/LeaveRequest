@@ -15,7 +15,7 @@ export type CommandContext = Readonly<{ role: ActorRole; now: number; newId: () 
 export type DomainError =
   | { code: 'validation'; fields: ValidationErrors }
   | { code: 'forbidden' | 'not-found' | 'conflict'; message: string };
-export type CommandResult =
+type CommandResult =
   | { ok: true; requests: LeaveRequest[]; selectedId: string | null; importedCount?: number; importRejections?: { index: number; reason: string }[] }
   | { ok: false; error: DomainError };
 

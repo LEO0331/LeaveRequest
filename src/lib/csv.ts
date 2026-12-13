@@ -14,13 +14,13 @@ const CSV_HEADERS = [
   'updatedAt'
 ] as const;
 
-export interface CsvImportError {
+interface CsvImportError {
   rowNumber: number;
   reason: string;
   row: string;
 }
 
-export interface CsvParseResult {
+interface CsvParseResult {
   rows: LeaveRequest[];
   errors: CsvImportError[];
   sources: { rowNumber: number; row: string }[];

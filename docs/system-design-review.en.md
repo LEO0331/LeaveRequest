@@ -25,19 +25,20 @@ Non-functional emphasis:
 ### Module decomposition
 - `src/App.tsx`: orchestration layer/state owner
 - `src/components/*`: presentation and interaction widgets
-- `src/lib/storage.ts`: load/save/seed + normalization
+- `src/domain/commands.ts`: pure command execution, draft refinement, lifecycle policy and audit append
+- `src/lib/storage.ts`: snapshot decoding, recovery, seeding and guarded persistence
 - `src/lib/validation.ts`: business validation rules
 - `src/lib/date.ts`: duration and datetime transforms
 - `src/lib/csv.ts`: CSV parse/serialize/sanitization
 - `src/lib/pdf.ts`: lazy-loaded PDF generation
-- `src/lib/app-layer.ts`: view-model utilities (sorting, dialogs, summary, history append)
+- `src/lib/app-layer.ts`: view-model utilities (sorting, dialogs, summary)
 
 ### Dataflow (write path)
 1. User action opens form/dialog in `App.tsx`
-2. `validateDraft(...)` checks constraints
-3. Data normalized with `toLeaveRequest(...)`
-4. In-memory array updated (`setRequests`)
-5. Persisted to `localStorage` via `saveLeaveRequests(...)`
+2. `executeCommand(...)` evaluates role/status rules and shared draft validation against the committed snapshot
+3. The domain constructs a typed success/error result with a new collection on success
+4. `saveLeaveRequests(...)` compares the expected raw snapshot and persists the result
+5. Publish the new in-memory state only after persistence succeeds
 6. Feedback shown using success/error snackbars
 
 ### Dataflow (read/query path)
@@ -77,16 +78,16 @@ Alternative:
 When better:
 - Multiple pages/shared cross-cutting state, heavy real-time updates
 
-### Decision C: Utility-library boundary (`src/lib/*`)
+### Decision C: Pure domain and utility boundary (`src/domain/*`, `src/lib/*`)
 Why chosen:
 - Isolates domain logic from rendering concerns
 - Enables direct unit testing of logic modules
 
 Tradeoffs:
-- Some duplicated transforms between modules can emerge over time
+- App orchestration and pure modules must keep their contracts aligned
 
 Alternative:
-- Full domain-service layer (DDD style)
+- Further separation into application commands/queries and explicit persistence ports
 When better:
 - Complex workflow lifecycles and high team scale
 
@@ -134,7 +135,7 @@ Alternatives:
 
 ### 4.3 Discriminated unions for roles/status/actions
 Current:
-- String unions in `types.ts` for `ActorRole`, `LeaveStatus`, `LeaveType`, `ActionType`
+- String unions in `types.ts` for `ActorRole`, `LeaveStatus`, `LeaveType`; command/result discriminants and `ActionType` in `domain/commands.ts`
 
 Why chosen:
 - Compile-time safety for workflow states
@@ -175,11 +176,11 @@ Current:
 
 Why chosen:
 - Serialization-safe for `localStorage` and CSV/PDF
-- Timezone-aware when parsed by `Date`
+- Strict date parsing and an explicit UTC company calendar
 
 Tradeoffs:
 - Parsing overhead on repeated operations
-- Local display variability due to locale/timezone
+- Explicit UTC company-time display is a demo policy, not a configured HR timezone
 
 Alternatives:
 1. Epoch milliseconds
@@ -192,7 +193,7 @@ Alternatives:
 
 ## 5) Validation and Consistency Strategy
 Current approach:
-- Synchronous validation in `validateDraft(...)`
+- Shared synchronous validation through the pure domain, including sequential CSV import checks
 - Overlap check excludes `Cancelled`/`Rejected`
 - Balance check uses active statuses (`Submitted`/`Approved`)
 - Duration uses business-day logic excluding weekends + configured holidays
@@ -209,7 +210,7 @@ Alternative:
 
 ## 6) Performance and Scalability Characteristics
 Current characteristics:
-- Seed size is large (10k records), but table is paginated
+- First use seeds 40 valid demo rows; a separate opt-in 10,000-record inactive stress fixture supports performance testing
 - Heavy transforms are memoized (`useMemo`)
 - PDF libs are lazy-loaded to reduce initial bundle impact
 
@@ -226,7 +227,9 @@ Alternatives for scale:
 Implemented controls:
 - CSV formula-injection sanitization on export
 - Import file type + size guardrails
-- Role-based UI action gating
+- Shared role/status rules in UI and domain commands
+- Failed persistence preserves committed state; corrupted storage blocks writes
+- Same-tab revision checks and best-effort raw snapshot conflict detection
 
 Gaps (by design of client-only model):
 - Role checks are not authoritative security boundaries
@@ -240,17 +243,17 @@ A: Product scope is local workflow/demo-first. Client-only architecture minimize
 A: Primary workload is table rendering + sort/filter/pagination, where ordered arrays are direct and readable. Map-based normalization helps write-heavy or very large datasets, but adds complexity here.
 
 ### Q3: How do you prevent concurrent update conflicts?
-A: Current design does not address cross-client concurrency because persistence is local per browser. A backend migration would add optimistic concurrency control/version checks.
+A: Same-tab revision checks invalidate stale reads; the storage adapter rejects an unexpected raw snapshot. The comparison/write is not atomic across tabs, and there is no cross-device consistency. A backend should enforce transactional concurrency control.
 
 ### Q4: Why append audit history in each record?
 A: Request detail UX needs local per-record timeline with minimal joins. If analytics/event replay becomes a requirement, move to a global event store.
 
 ### Q5: Where are integrity boundaries?
-A: Validation boundaries are `validateDraft` and import parsing rules. Security boundaries are weak in client-only mode; true enforcement needs server-side policy checks.
+A: All mutations enter `executeCommand`; draft refinement, lifecycle policy and sequential import validation define the integrity boundary. The storage adapter validates record shapes and preserves corrupt bytes. Security boundaries are weak in client-only mode; true enforcement needs server-side policy checks.
 
 ### Q6: What are the first refactors for scale?
 A:
-1. Extract request domain service layer from `App.tsx`
+1. Further separate UI orchestration and query helpers from `App.tsx`
 2. Introduce indexed query helpers for common filters
 3. Add virtualization for table rows
 4. Move persistence to API + DB with server-side validation
@@ -259,10 +262,13 @@ A:
 A: PDF export is secondary action; loading `jspdf` stack on demand improves initial load path and Lighthouse outcomes.
 
 ### Q8: Why use `Map` for CSV import merge?
-A: Upsert by id becomes linear (`O(n + m)`) instead of nested scan (`O(n*m)`), while keeping output convertible back to array for rendering.
+A: Map lookup/update is O(1) on average, but the complete import is not linear: each row also scans current state for validation and materializes the collection. The Map preserves ID-based updates and deterministic file order.
 
 ## 9) Recommended Next Architecture Milestones
 1. Introduce backend API with authoritative role and validation checks
 2. Store audit events server-side with immutable append
 3. Replace local search/filter with queryable endpoint for large datasets
 4. Add observability (structured logs + metrics) for export/import failures
+
+## 10) Verification and maintenance
+Strict TypeScript, AST architecture and hygiene rules, Vitest coverage, seeded properties, bounded lifecycle models, golden exports, targeted mutation testing and built-artifact Playwright tests are enforced by CI. See [AGENTS.md](../AGENTS.md), [quality gates](quality-gates.md), [domain contracts](domain-contracts.md) and [runtime contracts](runtime-contracts.md). These are executable checks, not formal proofs or server-side authorization.

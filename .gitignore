@@ -10,3 +10,7 @@ coverage-ci/
 .stryker-tmp/
 reports/mutation/
 stryker.log
+
+# Local agent sessions and generated verification artifacts
+.omx/
+coverage/
