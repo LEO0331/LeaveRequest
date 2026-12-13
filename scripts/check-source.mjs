@@ -46,7 +46,7 @@ export function inspect(file, content) {
     if (domain && ts.isIdentifier(node) && domainGlobals.has(node.text)) fail(node, 'Domain cannot use ambient I/O or randomness: ' + node.text);
     if (domain && ts.isPropertyAccessExpression(node) && ['Date.now', 'Math.random'].includes(node.getText(source))) fail(node, 'Inject clock and randomness through context');
     if (domain && ts.isNewExpression(node) && node.expression.getText(source) === 'Date' && !node.arguments?.length) fail(node, 'Inject the clock through context');
-    if (domain && ts.isCallExpression(node) && node.expression.getText(source) === 'validateDraft' && node.arguments.length !== 4) fail(node, 'Pass the explicit domain clock');
+    if (domain && ts.isCallExpression(node) && node.expression.getText(source) === 'validateDraft' && node.arguments.length < 4) fail(node, 'Pass the explicit domain clock');
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'eval') fail(node, 'Do not execute dynamic source');
     ts.forEachChild(node, visit);
   }

@@ -93,17 +93,37 @@ describe('leave command domain', () => {
     expect(executeCommand([record], { kind: 'delete', id: record.id }, manager)).toEqual({ ok: true, requests: [], selectedId: null });
   });
 
-  it('centralizes manager-only legacy import and appends existing history', () => {
-    const imported = { ...record, reason: 'Changed', status: 'Approved' as const };
-    const fresh = { ...record, id: 'another' };
-    const command = { kind: 'import' as const, rows: [imported, fresh] };
+  it('validates import rows sequentially, preserves existing status and history', () => {
+    const changed = { ...record, reason: 'Changed' };
+    const illegal = { ...record, id: 'overlap' };
+    const fresh = { ...record, id: 'another', userId: 'u-2', reason: 'New' };
+    const command = { kind: 'import' as const, rows: [changed, illegal, fresh, { ...fresh, reason: 'Duplicate' }] };
     expect(executeCommand([record], command, context)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
     const result = executeCommand([record], command, manager);
-    expect(result.ok).toBe(true);
+    expect(result).toMatchObject({ ok: true, importedCount: 2, importRejections: [{ index: 1 }, { index: 3 }] });
     if (!result.ok) throw new Error('expected success');
-    expect(result.requests[0]).toMatchObject({ reason: 'Changed', status: 'Approved' });
+    expect(result.requests[0]).toMatchObject({ reason: 'Changed', status: 'Submitted', createdAt: record.createdAt });
     expect(result.requests[0].history).toHaveLength(2);
-    expect(result.requests[1].history).toEqual([{ action: 'Imported', at: new Date(now).toISOString(), actorRole: 'Manager' }]);
+    expect(result.requests[1].history).toEqual([{ action: 'Imported', at: new Date(now).toISOString(), actorRole: 'Manager', note: undefined }]);
     expect(record.history).toHaveLength(1);
+    expect(executeCommand(result.requests, { kind: 'import', rows: [result.requests[0]] }, manager)).toMatchObject({ ok: true, importedCount: 0 });
+  });
+
+  it('rejects status changes, invalid intervals, quota overflow and terminal edits', () => {
+    const approved = { ...record, status: 'Approved' as const, durationDays: 15 };
+    const rows = [
+      { ...record, status: 'Approved' as const },
+      { ...record, id: 'negative', endDate: record.startDate },
+      { ...record, id: 'overquota', startDate: draft.startDate, endDate: draft.endDate },
+      { ...record, id: 'terminal', status: 'Rejected' as const, reason: 'Changed' }
+    ];
+    const result = executeCommand([approved, { ...record, id: 'terminal', status: 'Rejected' }], { kind: 'import', rows: [{ ...rows[0], status: 'Rejected' }, ...rows.slice(1)] }, manager);
+    expect(result).toMatchObject({ ok: true, importedCount: 0, importRejections: [{ index: 0 }, { index: 1 }, { index: 2 }, { index: 3 }] });
+  });
+
+  it('allows historical terminal imports without reserving quota but not invalid duration', () => {
+    const terminal = { ...record, id: 'old', status: 'Rejected' as const, startDate: '2026-04-06T00:00:00Z', endDate: '2026-04-07T00:00:00Z' };
+    expect(executeCommand([record], { kind: 'import', rows: [terminal] }, manager)).toMatchObject({ ok: true, importedCount: 1, importRejections: [] });
+    expect(executeCommand([record], { kind: 'import', rows: [{ ...terminal, endDate: terminal.startDate }] }, manager)).toMatchObject({ ok: true, importedCount: 0, importRejections: [{ index: 0 }] });
   });
 });

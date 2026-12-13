@@ -1,5 +1,5 @@
 import { LEAVE_TYPES, USERS } from './constants';
-import { calculateDurationDays } from './date';
+import { calculateDurationDays, parseDate } from './date';
 import { LeaveRequest } from '../types';
 
 const CSV_HEADERS = [
@@ -23,16 +23,17 @@ export interface CsvImportError {
 export interface CsvParseResult {
   rows: LeaveRequest[];
   errors: CsvImportError[];
+  sources: { rowNumber: number; row: string }[];
 }
 
 function escapeCsv(value: string): string {
   const safe = value.replace(/"/g, '""');
-  return /[",\n]/.test(safe) ? `"${safe}"` : safe;
+  return /[",\r\n]/.test(safe) ? `"${safe}"` : safe;
 }
 
 // Prevent CSV/Excel formula injection by neutralizing dangerous leading characters.
 function sanitizeForSpreadsheet(value: string): string {
-  if (/^[=+\-@]/.test(value)) {
+  if (/^(?:\s*[=+\-@]|[\t\r\n])/.test(value)) {
     return `'${value}`;
   }
 
@@ -97,141 +98,84 @@ export function csvTemplate(): string {
   return `${CSV_HEADERS.join(',')}\n${sample.join(',')}`;
 }
 
-function splitCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let current = '';
-  let inQuotes = false;
+type RecordSource = { columns: string[]; rowNumber: number; row: string; malformed: boolean };
 
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    const next = line[i + 1];
-
-    if (ch === '"' && inQuotes && next === '"') {
-      current += '"';
-      i += 1;
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = !inQuotes;
-      continue;
-    }
-
-    if (ch === ',' && !inQuotes) {
-      result.push(current);
-      current = '';
-      continue;
-    }
-
-    current += ch;
+function scanRecords(content: string): RecordSource[] {
+  const records: RecordSource[] = [];
+  let columns: string[] = [], cell = '', state: 'plain' | 'quoted' | 'closed' = 'plain';
+  let line = 1, startLine = 1, start = 0, malformed = false;
+  function finish(end: number) {
+    const row = content.slice(start, end);
+    if (row.trim()) records.push({ columns: [...columns, cell], rowNumber: startLine, row, malformed: malformed || state === 'quoted' });
+    columns = []; cell = ''; state = 'plain'; malformed = false;
   }
-
-  result.push(current);
-  return result;
+  for (let i = 0; i < content.length; i++) {
+    const ch = content[i];
+    if (state === 'quoted') {
+      if (ch === '"' && content[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') state = 'closed';
+      else { cell += ch; if (ch === '\n' || (ch === '\r' && content[i + 1] !== '\n')) line++; }
+      continue;
+    }
+    if (ch === '\r' || ch === '\n') {
+      finish(i);
+      if (ch === '\r' && content[i + 1] === '\n') i++;
+      line++; startLine = line; start = i + 1;
+    } else if (ch === ',') {
+      columns.push(cell); cell = ''; state = 'plain';
+    } else if (ch === '"' && state === 'plain' && !cell) {
+      state = 'quoted';
+    } else {
+      if (ch === '"' || state === 'closed') malformed = true;
+      cell += ch;
+    }
+  }
+  finish(content.length);
+  return records;
 }
 
-export function parseCsv(content: string): CsvParseResult {
-  const lines = content
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  if (lines.length <= 1) {
-    return { rows: [], errors: [] };
+export function parseCsv(content: string, now = Date.now(), newId: () => string = () => crypto.randomUUID()): CsvParseResult {
+  const rows: LeaveRequest[] = [], errors: CsvImportError[] = [], sources: CsvParseResult['sources'] = [];
+  const records = scanRecords(content.replace(/^\uFEFF/, ''));
+  const header = records.shift();
+  if (!header) return { rows, errors, sources };
+  const headers = header.columns.map(value => value.trim());
+  const required = ['userId', 'leaveType', 'startDate', 'endDate', 'reason'];
+  const missing = required.filter(value => !headers.includes(value));
+  if (header.malformed || new Set(headers).size !== headers.length || missing.length) {
+    errors.push({ rowNumber: header.rowNumber, row: header.row, reason: missing.length ? 'Missing required headers: ' + missing.join(', ') : 'Malformed or duplicate headers' });
+    return { rows, errors, sources };
   }
-
-  const headers = splitCsvLine(lines[0]);
-  const indexOf = (name: string): number => headers.indexOf(name);
-  const requiredHeaders = ['userId', 'leaveType', 'startDate', 'endDate', 'reason'];
-
-  const missingHeaders = requiredHeaders.filter((header) => indexOf(header) < 0);
-  if (missingHeaders.length > 0) {
-    return {
-      rows: [],
-      errors: [
-        {
-          rowNumber: 1,
-          reason: `Missing required headers: ${missingHeaders.join(', ')}`,
-          row: lines[0]
-        }
-      ]
-    };
+  const seen = new Set<string>();
+  for (const record of records) {
+    const { columns, rowNumber, row, malformed } = record;
+    const reject = (reason: string) => errors.push({ rowNumber, row, reason });
+    const get = (name: string) => (columns[headers.indexOf(name)] ?? '').trim();
+    if (malformed || columns.length !== headers.length) { reject('Malformed CSV record or incorrect column count'); continue; }
+    const userId = get('userId'), user = USERS.find(entry => entry.id === userId);
+    const leaveType = LEAVE_TYPES.find(type => type === get('leaveType'));
+    const start = parseDate(get('startDate')), end = parseDate(get('endDate'));
+    const reason = get('reason');
+    const statuses = ['Submitted', 'Approved', 'Rejected', 'Cancelled'] as const;
+    const status = statuses.find(value => value === (get('status') || 'Submitted'));
+    const id = get('id') || newId();
+    const at = new Date(now).toISOString();
+    const created = parseDate(get('createdAt') || at), updated = parseDate(get('updatedAt') || get('createdAt') || at);
+    if (!user) { reject('Unknown userId: ' + userId); continue; }
+    if (!leaveType) { reject('Unknown leaveType: ' + get('leaveType')); continue; }
+    if (!Number.isFinite(start)) { reject('Invalid startDate'); continue; }
+    if (!Number.isFinite(end)) { reject('Invalid endDate'); continue; }
+    if (!reason || reason.length > 50) { reject('Reason must contain 1–50 characters'); continue; }
+    if (!status) { reject('Unknown status'); continue; }
+    if (!Number.isFinite(created) || !Number.isFinite(updated) || created > updated) { reject('Invalid audit timestamps'); continue; }
+    if (!id || seen.has(id)) { reject('Duplicate or empty request ID'); continue; }
+    const startDate = new Date(start).toISOString(), endDate = new Date(end).toISOString();
+    const durationDays = calculateDurationDays(startDate, endDate);
+    if (durationDays <= 0) { reject('Duration must be positive and within 366 days'); continue; }
+    seen.add(id);
+    rows.push({ id, userId, userName: user.name, client: user.client, leaveType, startDate, endDate, reason, durationDays, status,
+      createdAt: new Date(created).toISOString(), updatedAt: new Date(updated).toISOString(), history: [{ action: 'Imported', at, actorRole: 'Manager' }] });
+    sources.push({ rowNumber, row });
   }
-
-  const rows: LeaveRequest[] = [];
-  const errors: CsvImportError[] = [];
-
-  lines.slice(1).forEach((line, rowIndex) => {
-    const cols = splitCsvLine(line);
-    const rowNumber = rowIndex + 2;
-
-    const userId = cols[indexOf('userId')]?.trim();
-    const leaveType = cols[indexOf('leaveType')]?.trim() as LeaveRequest['leaveType'];
-    const startDateRaw = cols[indexOf('startDate')]?.trim();
-    const endDateRaw = cols[indexOf('endDate')]?.trim();
-    const reason = (cols[indexOf('reason')] ?? '').trim().slice(0, 50);
-    const createdAt = cols[indexOf('createdAt')]?.trim() ?? new Date().toISOString();
-    const updatedAt = cols[indexOf('updatedAt')]?.trim() ?? createdAt;
-    const statusRaw = cols[indexOf('status')]?.trim() as LeaveRequest['status'];
-    const id = cols[indexOf('id')]?.trim() || crypto.randomUUID();
-
-    if (!userId || !USERS.some((user) => user.id === userId)) {
-      errors.push({ rowNumber, reason: `Unknown userId: ${userId ?? '(empty)'}`, row: line });
-      return;
-    }
-
-    if (!leaveType || !LEAVE_TYPES.includes(leaveType)) {
-      errors.push({ rowNumber, reason: `Unknown leaveType: ${leaveType ?? '(empty)'}`, row: line });
-      return;
-    }
-
-    if (!startDateRaw || Number.isNaN(new Date(startDateRaw).getTime())) {
-      errors.push({ rowNumber, reason: 'Invalid startDate', row: line });
-      return;
-    }
-
-    if (!endDateRaw || Number.isNaN(new Date(endDateRaw).getTime())) {
-      errors.push({ rowNumber, reason: 'Invalid endDate', row: line });
-      return;
-    }
-
-    if (!reason) {
-      errors.push({ rowNumber, reason: 'Reason is required', row: line });
-      return;
-    }
-
-    const user = USERS.find((entry) => entry.id === userId);
-    if (!user) {
-      errors.push({ rowNumber, reason: `Unknown userId: ${userId}`, row: line });
-      return;
-    }
-
-    const status: LeaveRequest['status'] = ['Submitted', 'Approved', 'Rejected', 'Cancelled'].includes(statusRaw)
-      ? statusRaw
-      : 'Submitted';
-
-    rows.push({
-      id,
-      userId,
-      userName: user.name,
-      client: user.client,
-      leaveType,
-      startDate: new Date(startDateRaw).toISOString(),
-      endDate: new Date(endDateRaw).toISOString(),
-      reason,
-      durationDays: calculateDurationDays(startDateRaw, endDateRaw),
-      status,
-      createdAt,
-      updatedAt,
-      history: [
-        {
-          action: 'Imported',
-          at: new Date().toISOString(),
-          actorRole: 'Manager'
-        }
-      ]
-    });
-  });
-
-  return { rows, errors };
+  return { rows, errors, sources };
 }

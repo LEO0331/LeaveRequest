@@ -11,7 +11,7 @@ The client-only demo routes create, edit, approve, reject, cancel, delete and pa
 | Delete | no | any status |
 | Import | no | yes |
 
-These are the existing simulated-role rules, not authentication or authoritative RBAC. Edits retain original ID, creation time, status and history. Submitted and approved requests reserve quota; approval does not reserve twice. The same timestamp is used for each mutation and its audit entry. Deletion intentionally removes local history under the current demo policy. Import retains legacy upsert/status semantics until PR C introduces shared row-level invariants and storage recovery. Old seed data may violate quota and overlap rules. Calendar/DST and multi-tab consistency are not solved here.
+These are the existing simulated-role rules, not authentication or authoritative RBAC. Edits retain original ID, creation time, status and history. Submitted and approved requests reserve quota; approval does not reserve twice. The same timestamp is used for each mutation and its audit entry. Deletion intentionally removes local history under the current demo policy. Import now uses shared draft validation with explicit historical-active and historical-inactive policies. Existing statuses cannot change by CSV. See [runtime contracts](runtime-contracts.md) for recovery, UTC calendar, legacy data and concurrency limitations.
 
 ## Static checks
 

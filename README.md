@@ -4,7 +4,7 @@ Interactive Leave Management System built with React, TypeScript, and MUI to man
 
 ## Features
 
-- 10,000+ seeded leave requests (Faker) persisted in browser local storage.
+- 40 invariant-valid demo requests on first use, persisted in browser local storage; a separate 10,000-record stress fixture for testing.
 - Role-aware workflow (`Employee` / `Manager`) with statuses:
   - `Submitted`
   - `Approved`
@@ -31,7 +31,7 @@ Interactive Leave Management System built with React, TypeScript, and MUI to man
 - Business-day duration calculation excludes weekends and configured company holidays.
 - CSV import/export for bulk operations:
   - Export filtered rows to CSV
-  - Import CSV (upsert by `id`) from Manager role
+  - Import CSV (validated inserts and same-status active updates) from Manager role
   - Download CSV template for faster onboarding
   - Row-level import validation error report auto-download (`leave-import-errors-*.csv`)
   - Import guardrails: CSV-only extension and max 2MB file size
@@ -63,7 +63,6 @@ Validation runs on submit/save and blocks if:
 - React + Vite
 - TypeScript
 - MUI (Material UI)
-- Faker (`@faker-js/faker`)
 - Vitest (unit tests)
 - jsPDF + jspdf-autotable (PDF reports)
 
@@ -148,7 +147,7 @@ Import/export CSV columns:
 Notes:
 
 - Unknown users/leave types are skipped during import.
-- Imported rows are appended or updated by `id`.
+- Imported rows are validated in file order. Existing statuses cannot be overwritten; unchanged records are no-ops. Historical dates are allowed for imports.
 - Import validation issues are exported as a downloadable CSV report.
 
 ## Deployment (GitHub Pages)
@@ -174,7 +173,7 @@ See [CI verification and release gates](docs/quality-gates.md) for commands, cov
 
 ## Notes
 
-- Local storage key: `leave-requests-v1`.
+- Local storage key: `leave-requests-v1`. Empty arrays stay empty; corrupt data is preserved and writes are blocked. See [runtime contracts](docs/runtime-contracts.md).
 - Company holidays are configured in [src/lib/constants.ts](/Users/Leo/Documents/LeaveRequest/src/lib/constants.ts).
 - SEO metadata and social tags are set in [index.html](/Users/Leo/Documents/LeaveRequest/index.html).
 - Search crawler rules are set in [public/robots.txt](/Users/Leo/Documents/LeaveRequest/public/robots.txt).
