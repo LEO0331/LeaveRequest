@@ -79,9 +79,9 @@ export function loadLeaveRequests(store?: Storage, now = Date.now()): StoreSnaps
     raw = target.getItem(STORAGE_KEY);
     if (raw !== null) return { kind: 'ready', requests: decodeStored(raw), raw };
     const requests = createDemoData(now);
-    raw = JSON.stringify(requests);
-    target.setItem(STORAGE_KEY, raw);
-    return { kind: 'ready', requests, raw };
+    const seededRaw = JSON.stringify(requests);
+    target.setItem(STORAGE_KEY, seededRaw);
+    return { kind: 'ready', requests, raw: seededRaw };
   } catch {
     return { kind: 'blocked', requests: [], raw, message: 'Saved data could not be read or initialized. Writes are blocked; export the original data if available and reload after recovery.' };
   }

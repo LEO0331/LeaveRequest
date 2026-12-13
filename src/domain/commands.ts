@@ -101,7 +101,7 @@ export function executeCommand(requests: readonly LeaveRequest[], command: Leave
       seen.add(row.id);
       if (!['Submitted', 'Approved', 'Rejected', 'Cancelled'].includes(row.status)) { reject('Unknown status'); continue; }
       if (previous && previous.status !== row.status) { reject('CSV cannot change existing status; use a lifecycle action'); continue; }
-      if (!Number.isFinite(parseDate(row.createdAt)) || !Number.isFinite(parseDate(row.updatedAt)) || parseDate(row.createdAt) > parseDate(row.updatedAt)) { reject('Invalid audit timestamps'); continue; }
+      if (!Number.isFinite(parseDate(row.createdAt)) || !Number.isFinite(parseDate(row.updatedAt)) || parseDate(row.createdAt) > parseDate(row.updatedAt) || parseDate(row.createdAt) > now || (previous && parseDate(previous.createdAt) > now)) { reject('Invalid audit timestamps'); continue; }
       const active = row.status === 'Submitted' || row.status === 'Approved';
       const result = refineDraft(row, [...map.values()], now, previous?.id, active ? 'historical-active' : 'historical-inactive');
       if (!result.ok) { reject(result.error.code === 'validation' ? Object.values(result.error.fields).join('; ') : result.error.message); continue; }

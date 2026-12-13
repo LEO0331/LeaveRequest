@@ -134,7 +134,7 @@ function scanRecords(content: string): RecordSource[] {
   return records;
 }
 
-export function parseCsv(content: string, now = Date.now(), newId = () => crypto.randomUUID()): CsvParseResult {
+export function parseCsv(content: string, now = Date.now(), newId: () => string = () => crypto.randomUUID()): CsvParseResult {
   const rows: LeaveRequest[] = [], errors: CsvImportError[] = [], sources: CsvParseResult['sources'] = [];
   const records = scanRecords(content.replace(/^\uFEFF/, ''));
   const header = records.shift();
