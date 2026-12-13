@@ -29,3 +29,7 @@ All Vitest tests run, with initial aggregate floors on the five existing library
 ## Repository administrator setup
 
 In Settings > Pages, retain GitHub Actions as the source. In Settings > Branches or Rulesets, require pull requests and require `leave-request-quality` to pass on main; require branches to be up to date. Do not require the main-only deployment job. Branch protection is a repository setting and cannot be established just by merging this workflow.
+
+## Advanced verification
+
+See [advanced-testing.md](advanced-testing.md). Install the additional pinned mutation tooling with `npm ci --prefix tooling/advanced --ignore-scripts`, then run `npm run test:mutation`. The existing aggregate coverage and release checks are unchanged; the targeted mutation threshold is 80%. The verification job allows 30 minutes overall and 10 minutes for mutation testing; persistent failures block release.

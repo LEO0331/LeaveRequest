@@ -1,0 +1,39 @@
+{
+  "mutate": [
+    "src/domain/commands.ts:61-63",
+    "src/lib/validation.ts:33-33",
+    "src/lib/validation.ts:94-94",
+    "src/lib/storage.ts:92-92"
+  ],
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "node node_modules/vitest/vitest.mjs run --maxWorkers=1 src/domain/commands.test.ts src/domain/mutation-guards.test.ts"
+  },
+  "coverageAnalysis": "off",
+  "concurrency": 2,
+  "reporters": [
+    "clear-text",
+    "progress",
+    "json"
+  ],
+  "thresholds": {
+    "high": 90,
+    "low": 80,
+    "break": 80
+  },
+  "ignorePatterns": [
+    "tooling/**",
+    ".omx/**",
+    "coverage/**",
+    "coverage-ci/**",
+    "dist/**",
+    "reports/**",
+    "playwright-report/**",
+    "test-results/**",
+    "tests/e2e/**",
+    ".github/**"
+  ],
+  "jsonReporter": {
+    "fileName": "reports/mutation/mutation.json"
+  }
+}
